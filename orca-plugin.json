@@ -1,0 +1,44 @@
+{
+  "manifestVersion": 2,
+  "id": "bot-dock",
+  "name": "Bot Dock",
+  "version": "0.1.0",
+  "description": "Your Orca bots on the edge of your Mac screen. Hover or click a bot to read its chat and write back from any app.",
+  "author": { "name": "ClayGao", "url": "https://github.com/ClayGao" },
+  "license": "MIT",
+  "repository": "https://github.com/ClayGao/orca-bot-dock",
+  "icon": "media/icon.png",
+  "cover": {
+    "path": "media/cover.png",
+    "alt": "Sample data: a code editor, and four bot tiles on the right screen edge with one bot's chat open beside them and a message ready to send."
+  },
+  "screenshots": [
+    {
+      "path": "media/screenshot-ask.png",
+      "alt": "Sample data: the dock on the right edge. A bot's chat shows a question that waits for you, with an Open in Orca button.",
+      "caption": "See which bot waits for you, and what it asks"
+    },
+    {
+      "path": "media/screenshot-top.png",
+      "alt": "Sample data: the dock at the top of the screen, with four small bot tiles, the words 1 waiting, and a chat open below them.",
+      "caption": "Left edge, right edge or top: drag the dock where you want it"
+    }
+  ],
+  "engines": { "orca": ">=1.4.300" },
+  "execution": "trusted-worker",
+  "pluginApi": 1,
+  "main": "src/worker.js",
+  "contributes": {
+    "events": [{ "on": "agent.status.changed" }],
+    "commands": [
+      { "id": "bot-dock.toggle", "title": "Bot Dock: Show or Hide" },
+      { "id": "bot-dock.left", "title": "Bot Dock: Move to the Left Edge" },
+      { "id": "bot-dock.right", "title": "Bot Dock: Move to the Right Edge" },
+      { "id": "bot-dock.top", "title": "Bot Dock: Move to the Top" }
+    ],
+    "statusBarItems": [
+      { "id": "bot-dock", "text": "Bot Dock", "icon": "bot", "tooltip": "Bot Dock: click to show or hide", "command": "bot-dock.toggle" }
+    ]
+  },
+  "capabilities": [{ "kind": "agent:read" }]
+}

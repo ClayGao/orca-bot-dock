@@ -1,0 +1,5 @@
+.DS_Store
+.orca/
+build/
+out/
+node_modules/

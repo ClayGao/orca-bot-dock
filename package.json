@@ -1,0 +1,12 @@
+{
+  "name": "bot-dock",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Your Orca bots on the edge of your Mac screen.",
+  "license": "MIT",
+  "type": "module",
+  "scripts": {
+    "build": "scripts/build.sh",
+    "test": "scripts/test.sh"
+  }
+}

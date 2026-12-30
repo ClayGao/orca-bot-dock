@@ -1,0 +1,142 @@
+import SwiftUI
+
+struct DockView: View {
+    let dock: Dock
+    let store: Store
+
+    var body: some View {
+        let stage = dock.stage
+        let layout = stage.layout
+        let frame = stage.frame
+        let grown = smoothstep(0, 0.6, frame.openness) * frame.fade
+        ZStack(alignment: .topLeading) {
+            grip(stage, frame, layout)
+            bodyFill(frame, layout, grown)
+            ForEach(layout.slots.indices, id: \.self) { slot in
+                let seen = stage.opacity(of: slot) * frame.contentOpacity
+                if stage.keeps(slot) {
+                    dialog(slot, frame, layout, seen)
+                }
+            }
+            rail(stage, frame, layout)
+        }
+        .frame(width: layout.window.width, height: layout.window.height, alignment: .topLeading)
+        .environment(\.colorScheme, .dark)
+        .environment(\.openURL, OpenURLAction { Markdown.isWeb($0) ? .systemAction : .discarded })
+    }
+
+    private var ink: Color { dock.stage.layout.notch != nil ? Look.notchBody : Look.body }
+
+    @ViewBuilder
+    private func bodyFill(_ frame: DockFrame, _ layout: DockLayout, _ grown: Double) -> some View {
+        if dock.stage.reduced, frame.openness > 0 {
+            BodyShape(frame: frame, layout: layout).fill(ink).shadow(color: .black.opacity(0.30), radius: 28, y: 10 * Look.shadowSign).opacity(frame.fade)
+            BodyShape(frame: rest(frame), layout: layout).fill(ink)
+        } else {
+            BodyShape(frame: frame, layout: layout).fill(ink)
+                .shadow(color: .black.opacity(0.16 + 0.14 * grown), radius: 10 + 18 * grown, y: (2 + 8 * grown) * Look.shadowSign)
+        }
+    }
+
+    private func grip(_ stage: Stage, _ frame: DockFrame, _ layout: DockLayout) -> some View {
+        let arc = Path(DockPath(layout: layout).grip(frame))
+        let width = Size.gripWidth + 1.5 * stage.grip.value
+        return ZStack {
+            arc.stroke(Color.white.opacity(0.30), style: StrokeStyle(lineWidth: width + 1.5, lineCap: .round))
+            arc.stroke(ink, style: StrokeStyle(lineWidth: width, lineCap: .round))
+        }
+        .shadow(color: .black.opacity(0.18), radius: 5, y: Look.shadowSign)
+        .opacity(stage.gripSeen * smoothstep(0.2, 0.9, frame.out))
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    private func rest(_ frame: DockFrame) -> DockFrame {
+        var next = frame
+        next.boxDepth = 0
+        next.openness = 0
+        return next
+    }
+
+    private func dialog(_ slot: Int, _ frame: DockFrame, _ layout: DockLayout, _ seen: Double) -> some View {
+        let size = layout.isTop
+            ? CGSize(width: layout.dialogLength, height: frame.tall)
+            : CGSize(width: layout.dialogDepth - layout.trayDepth, height: frame.tall)
+        let shift = Tuning.contentShift * (1 - frame.contentOpacity) + frame.sunk
+        let middle = layout.toWindow(frame.boxCenter, layout.isTop ? layout.trayDepth + frame.tall / 2 - shift : (layout.trayDepth + layout.dialogDepth) / 2 - shift)
+        return DialogView(dock: dock, store: store, id: dock.botID(at: slot))
+            .frame(width: size.width, height: size.height)
+            .position(middle)
+            .frame(width: layout.window.width, height: layout.window.height)
+            .clipShape(BodyShape(frame: frame, layout: layout))
+            .opacity(seen)
+            .allowsHitTesting(dock.stage.open == slot && seen > 0.5)
+            .accessibilityHidden(dock.stage.open != slot)
+    }
+
+    private func rail(_ stage: Stage, _ frame: DockFrame, _ layout: DockLayout) -> some View {
+        let shift = frame.trayLow - layout.trayLow
+        return ZStack(alignment: .topLeading) {
+            ForEach(layout.slots.indices, id: \.self) { slot in
+                let bot = dock.botID(at: slot).flatMap(store.bot)
+                let lift = stage.lifts.indices.contains(slot) ? stage.lifts[slot].value : 0
+                let chosen = stage.presence.indices.contains(slot) ? stage.presence[slot].value * smoothstep(0.1, 0.7, frame.openness) * frame.fade : 0
+                let dim = stage.presence.count > 1 ? 1 - 0.38 * smoothstep(0.2, 0.8, frame.openness) * frame.fade * (1 - chosen) * (1 - lift) : 1
+                Button { dock.click(slot: slot) } label: {
+                    RailAvatar(bot: bot, size: layout.avatar, words: store.words, compact: layout.isTop, dimmed: store.phase == .closed || bot?.away == true)
+                }
+                .buttonStyle(.plain)
+                .scaleEffect(1 + Tuning.liftScale * lift)
+                .opacity(dim)
+                .position(layout.toWindow(layout.slots[slot].center + shift, layout.trayDepth / 2 - frame.sunk))
+                .accessibilityLabel(bot.map(store.label) ?? store.words.loading)
+            }
+            if let center = layout.labelCenter {
+                Text(store.summary)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(store.waiting > 0 ? Look.waiting : Look.soft)
+                    .fixedSize()
+                    .position(layout.toWindow(center + frame.trayHigh - layout.trayHigh, layout.trayDepth / 2 - frame.sunk))
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+}
+
+struct RailAvatar: View {
+    let bot: Bot?
+    let size: Double
+    let words: Words
+    let compact: Bool
+    let dimmed: Bool
+
+    var body: some View {
+        AvatarTile(bot: bot, size: size)
+            .saturation(dimmed ? 0 : 1)
+            .opacity(dimmed ? 0.45 : 1)
+            .overlay(alignment: .bottomTrailing) { if let bot, !dimmed, bot.state != .waiting || compact { dot(bot.state) } }
+            .overlay(alignment: .bottom) { if let bot, !dimmed, bot.state == .waiting, !compact { badge } }
+            .contentShape(Rectangle())
+    }
+
+    private func dot(_ state: BotState) -> some View {
+        let size = compact ? 7.0 : 9.0
+        return StateDot(state: state, size: size)
+            .padding(compact ? 1.5 : 2.5)
+            .background(Circle().fill(Look.body))
+            .offset(x: compact ? 3 : 4, y: compact ? 3 : 4)
+    }
+
+    private var badge: some View {
+        Text(words.badge)
+            .font(.system(size: 9.5, weight: .bold))
+            .foregroundStyle(.black.opacity(0.85))
+            .padding(.horizontal, 5)
+            .frame(height: 14)
+            .background(Capsule().fill(Look.waiting))
+            .padding(2)
+            .background(Capsule().fill(Look.body))
+            .fixedSize()
+            .offset(y: 9.5)
+    }
+}
