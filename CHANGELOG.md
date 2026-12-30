@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1
+
+- **A ring shows which bot is open.** It is soft while the pointer keeps the chat open, and clear once you click to keep it. When you switch bots, it fades out on one tile and grows out of the other.
+- The open bot's tile reports itself as selected to VoiceOver.
+- When a bot is removed and another takes its place in the list, the open chat of the removed bot now closes.
+
 ## 0.2.0
 
 - **Answer questions in the dock.** The card shows the whole question with every option, the recommended one and "Other…" for your own words. After you pick, it waits three seconds, and you can cancel. Then it reads the question again: if it changed or was already answered, nothing is sent.

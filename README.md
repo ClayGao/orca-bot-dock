@@ -9,7 +9,7 @@
 </p>
 
 <p align="center">
-  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.2.0-1a7f45?style=flat-square&amp;labelColor=1f232b" alt="Version 0.2.0"></a>
+  <a href="CHANGELOG.md"><img src="https://img.shields.io/badge/version-0.2.1-1a7f45?style=flat-square&amp;labelColor=1f232b" alt="Version 0.2.1"></a>
   <a href="#requirements-and-limits"><img src="https://img.shields.io/badge/Orca-1.4.300%2B-2f6fd6?style=flat-square&amp;labelColor=1f232b" alt="Orca 1.4.300+"></a>
   <a href="#requirements-and-limits"><img src="https://img.shields.io/badge/platform-macOS-4b5363?style=flat-square&amp;labelColor=1f232b" alt="macOS"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-f5c211?style=flat-square&amp;labelColor=1f232b" alt="MIT license"></a>
@@ -165,9 +165,9 @@ To open and close, it watches where the pointer is and when you click outside it
 - Bots that use one of Orca's built-in mascots, and bots on another computer, show their first letter.
 - While you keep a chat open and the pointer is over it, Esc closes the chat and does not reach the app in front.
 
-**This is an early version, and little of it has been tried on a real screen.** Seen working on a real Mac so far: it installs and builds, it sits on the right edge, it lists the bots of two computers, it does not take the keyboard from the app in front, and it uses almost no CPU while idle.
+**This is an early version, and little of it has been tried on a real screen.** Seen working on a real Mac so far: it installs and builds, it sits on the right edge, it lists the bots of two computers, it does not take the keyboard from the app in front, it uses almost no CPU while idle, two answers picked in the dock reached the chats that asked, and one typed message in Chinese, sent while the bot was busy, waited in line and arrived.
 
-Everything else is covered by tests or by pictures drawn off screen. That includes sending a message or an answer, attaching files, dragging, the left edge and the top. These are the most likely to surprise you:
+Everything else is covered by tests or by pictures drawn off screen. That includes messages to a bot on another computer, "Say it now", `/compact`, attaching files, dragging, the left edge and the top. These are the most likely to surprise you:
 
 - a screen with a notch
 - full-screen apps

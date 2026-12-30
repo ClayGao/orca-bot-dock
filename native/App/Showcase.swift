@@ -12,20 +12,19 @@ final class Cursor {
 struct Showcase {
     static let desk = Desk(size: CGSize(width: 960, height: 600), notch: nil)
     static let stills = ["chat", "ask", "busy", "files", "left", "top", "paired", "options"]
-    static let films = ["hero", "drag"]
+    static let rings = ["ring-hover": 0, "ring-first": 0, "ring-reply": 1, "ring-picture": 2, "ring-last": 3, "ring-one": 0]
+    static let films = ["hero", "drag"] + rails
+    static let rails = ["walk", "sweep", "list"]
 
     let dock: Dock
     let night: Bool
     let cursor = Cursor()
 
-    static func make(_ name: String, night: Bool) -> Showcase? {
-        let store = store()
-        let place: Placement = switch name {
-        case "left": .left
-        case "top": .top
-        default: .right
-        }
-        let open: Int? = ["chat": 0, "ask": 1, "busy": 0, "files": 2, "left": 0, "top": 2, "paired": 3, "options": 2][name]
+    static func make(_ name: String, night: Bool, place asked: Placement? = nil) -> Showcase? {
+        let store = store(rails.contains(name) ? 6 : talks.count)
+        if name == "ring-one" { store.bots = Array(store.bots.prefix(1)) }
+        let place = asked ?? Placement(rawValue: name) ?? .right
+        let open: Int? = ["chat": 0, "ask": 1, "busy": 0, "files": 2, "left": 0, "top": 2, "paired": 3, "options": 2][name] ?? rings[name]
         guard open != nil || films.contains(name) else { return nil }
         if name == "chat" { store.drafts[store.bots[0].id] = "Great, merge it once the last one passes." }
         if name == "busy" {
@@ -41,15 +40,15 @@ struct Showcase {
             ]
         }
         let dock = Dock(store: store, placement: place, surroundings: Surroundings(screen: desk.size))
-        if let open { dock.present(open, sheet: name == "options" ? .options : nil) }
+        if let open, name == "ring-hover" { dock.rest(on: open) } else if let open { dock.present(open, sheet: name == "options" ? .options : nil) }
         dock.finish()
         return Showcase(dock: dock, night: night)
     }
 
-    private static func store() -> Store {
+    private static func store(_ count: Int) -> Store {
         let store = Store(runner: NoRunner(), words: Words(chinese: false))
         store.phase = .ready
-        for (n, talk) in talks.enumerated() {
+        for n in 0..<count {
             let host = n == 3 ? Host(on: "studio", name: "Studio Mac") : nil
             var bot = Bot(id: Fixtures.id(n + 1), name: Fixtures.english[n], host: host, tint: n)
             bot.chats = [
@@ -59,7 +58,7 @@ struct Showcase {
             bot.chat = bot.chats[0].id
             bot.working = n == 0
             store.bots.append(bot)
-            store.readings[bot.chat!] = Reading(talk: talk)
+            store.readings[bot.chat!] = Reading(talk: talks[n % talks.count])
         }
         store.inquiries[question.key] = Inquiry(question: question)
         store.bots[1].asks = [Ask(text: question.decisions[0].prompt, more: 0, chat: store.bots[1].chat, key: question.key, number: question.number, title: question.title)]
@@ -156,8 +155,27 @@ struct Showcase {
         return (CGPoint(x: a.point.x + (b.point.x - a.point.x) * part, y: a.point.y + (b.point.y - a.point.y) * part), b.held)
     }
 
+    private func acts(_ name: String) -> [FilmStep] {
+        switch name {
+        case "walk":
+            [(1.5, 1), (2.2, 2), (2.9, 0), (3.6, 5), (4.3, 2), (4.4, 0), (5.1, 0)].map { at, slot in FilmStep(at: at) { $0.click(slot: slot) } }
+        case "list":
+            [
+                FilmStep(at: 0.1) { $0.click(slot: 2) },
+                FilmStep(at: 0.8) { $0.store.bots.swapAt(2, 4); $0.sync() },
+                FilmStep(at: 1.4) { $0.store.bots.remove(at: 0); $0.sync() },
+                FilmStep(at: 2.0) { $0.store.bots.remove(at: 3); $0.sync() }
+            ]
+        default: []
+        }
+    }
+
     private func marks(_ name: String) -> [Mark] {
         let rest = CGPoint(x: 560, y: 470)
+        func path(_ stops: [(Double, Int)]) -> [Mark] { stops.map { Mark(at: $0.0, point: tile($0.1)) } }
+        if name == "walk" { return path([(0, 0), (0.7, 0), (0.75, 1), (2.1, 1), (2.15, 2), (2.8, 2), (2.85, 0), (3.5, 0), (3.55, 5), (4.2, 5), (4.25, 2), (4.32, 2), (4.38, 0), (5.2, 0)]) }
+        if name == "sweep" { return path([(0, 0), (0.6, 0), (1.0, 5), (1.7, 5), (2.6, 0), (3.3, 0), (4.6, 5), (5.2, 5)]) }
+        if name == "list" { return [Mark(at: 0, point: rest), Mark(at: 2.0, point: rest)] }
         let option = CGPoint(x: 690, y: 328)
         if name == "hero" {
             return [
@@ -185,6 +203,7 @@ struct Showcase {
         var marks = marks(name)
         let length = marks.last!.at + 0.8
         if name == "hero" { say(0) }
+        var steps = acts(name)
         for n in 0..<Int(length * fps) {
             let t = Double(n) / fps
             now = t
@@ -204,6 +223,7 @@ struct Showcase {
                 let grip = onScreen(layout.trayHigh + layout.gripLead, layout.gripLead)
                 for i in marks.indices where marks[i].at == 4.3 { marks[i].point = grip }
             }
+            while let step = steps.first, step.at <= t { step.act(dock); steps.removeFirst() }
             dock.wake()
             if name == "hero", t > 2.1 {
                 let shown = min(Self.reply.count, Int((t - 2.1) / 0.45 + 1) * 24)

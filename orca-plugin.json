@@ -2,7 +2,7 @@
   "manifestVersion": 2,
   "id": "bot-dock",
   "name": "Bot Dock",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Your Orca bots on the edge of your Mac screen. Read a bot's chat, answer its questions and write back from any app.",
   "author": { "name": "ClayGao", "url": "https://github.com/ClayGao" },
   "license": "MIT",

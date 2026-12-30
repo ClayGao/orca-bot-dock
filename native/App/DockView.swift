@@ -94,18 +94,29 @@ struct DockView: View {
         let shift = frame.trayLow - layout.trayLow
         return ZStack(alignment: .topLeading) {
             ForEach(layout.slots.indices, id: \.self) { slot in
+                if let ring = stage.ring(of: slot, in: frame) {
+                    RoundedRectangle(cornerRadius: ring.radius, style: .continuous)
+                        .strokeBorder(Color.white.opacity(ring.opacity), lineWidth: ring.line)
+                        .frame(width: 2 * ring.half, height: 2 * ring.half)
+                        .position(layout.toWindow(ring.center, ring.depth))
+                        .allowsHitTesting(false)
+                        .accessibilityHidden(true)
+                }
+            }
+            ForEach(layout.slots.indices, id: \.self) { slot in
                 let bot = dock.botID(at: slot).flatMap(store.bot)
                 let lift = stage.lifts.indices.contains(slot) ? stage.lifts[slot].value : 0
-                let chosen = stage.presence.indices.contains(slot) ? stage.presence[slot].value * smoothstep(0.1, 0.7, frame.openness) * frame.fade : 0
+                let chosen = stage.chosen(slot, in: frame)
                 let dim = stage.presence.count > 1 ? 1 - 0.38 * smoothstep(0.2, 0.8, frame.openness) * frame.fade * (1 - chosen) * (1 - lift) : 1
                 Button { dock.click(slot: slot) } label: {
                     RailAvatar(bot: bot, size: layout.avatar, words: store.words, compact: layout.isTop, dimmed: store.phase == .closed || bot?.away == true)
                 }
                 .buttonStyle(.plain)
-                .scaleEffect(1 + Tuning.liftScale * lift)
                 .opacity(dim)
+                .scaleEffect(1 + Tuning.liftScale * lift)
                 .position(layout.toWindow(layout.slots[slot].center + shift, layout.trayDepth / 2 - frame.sunk))
                 .accessibilityLabel(bot.map(store.label) ?? store.words.loading)
+                .accessibilityAddTraits(stage.open == slot ? .isSelected : [])
             }
             if let center = layout.labelCenter {
                 Text(store.summary)

@@ -45,7 +45,13 @@ final class Dock {
     @ObservationIgnored private var heights: [String: [Part: Double]] = [:]
     @ObservationIgnored private var measuredChat: [String: ChatRef] = [:]
     @ObservationIgnored private var held: (key: String, height: Double)?
-    @ObservationIgnored var intent = Intent()
+    @ObservationIgnored var intent = Intent() {
+        didSet {
+            guard intent.open != nil, intent.pinned != (stage.firm.target > 0.5) else { return }
+            stage.hold(intent.pinned)
+            onMotion()
+        }
+    }
     @ObservationIgnored var clock: () -> Double = { ProcessInfo.processInfo.systemUptime }
     @ObservationIgnored var onMotion: () -> Void = {}
     @ObservationIgnored var onRelease: () -> Void = {}
@@ -206,15 +212,19 @@ final class Dock {
         let next = store.bots.map(\.id)
         if next != ids {
             let old = ids
-            let target = intent.open.flatMap { old.indices.contains($0) ? next.firstIndex(of: old[$0]) : $0 < max(1, next.count) ? $0 : nil }
-            stage.move(slot: intent.open, to: target)
+            let place = { (slot: Int) in old.indices.contains(slot) ? next.firstIndex(of: old[slot]) : slot < max(1, next.count) ? slot : nil }
+            let target = intent.open.flatMap(place)
+            stage.remap(count: max(1, next.count), place)
             intent.remap { _ in target }
             ids = next
         }
         let layout = layout(at: spots[placement] ?? 0.5)
         if layout != stage.layout || stage.moving {
             stage.relayout(layout, spec: settling ? Tuning.drop : Tuning.tray, held: drag != nil, pulled: pulling != nil)
-            if intent.open == nil { stage.hide() }
+            onMotion()
+        }
+        if intent.open == nil, stage.open != nil {
+            stage.hide()
             onMotion()
         }
         fit()

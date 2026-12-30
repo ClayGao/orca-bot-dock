@@ -1,15 +1,27 @@
 import Foundation
 
+struct Ring: Equatable {
+    var center: Double
+    var depth: Double
+    var half: Double
+    var radius: Double
+    var line: Double
+    var opacity: Double
+}
+
 struct Stage {
     private(set) var layout: DockLayout
     private(set) var open: Int?
     private(set) var origin = 0
     private(set) var hovered: Int?
     private(set) var presence: [Spring]
+    private var marks: [Spring]
+    private var passed = false
     private(set) var lifts: [Spring]
     private(set) var out = Spring(0, spec: Tuning.slideOut)
     private(set) var grip = Spring(0, spec: Tuning.lift)
     private(set) var sheet = Spring(0, spec: Tuning.sheet)
+    private(set) var firm = Spring(0, spec: Tuning.swap)
     private var trayLow: Spring
     private var trayHigh: Spring
     private var center: Spring
@@ -33,6 +45,7 @@ struct Stage {
         tall = Spring(layout.shortest, spec: Tuning.resize)
         wide = Spring(layout.wide, spec: Tuning.resize)
         presence = layout.slots.map { _ in Spring(0, spec: Tuning.swap) }
+        marks = presence
         lifts = layout.slots.map { _ in Spring(0, spec: Tuning.lift) }
         depth.snap(restDepth)
         if shown { out.snap(1) }
@@ -67,6 +80,38 @@ struct Stage {
             tall: tall.value,
             words: words.value
         )
+    }
+
+    func chosen(_ slot: Int, in frame: DockFrame) -> Double {
+        guard marks.indices.contains(slot) else { return 0 }
+        return clamp(marks[slot].value, 0, 1) * smoothstep(0.1, 0.7, frame.openness) * frame.fade
+    }
+
+    func ring(of slot: Int, in frame: DockFrame) -> Ring? {
+        guard layout.slots.indices.contains(slot), lifts.indices.contains(slot) else { return nil }
+        let seen = smoothstep(Tuning.ringStart, 1, chosen(slot, in: frame))
+        guard seen > 0 else { return nil }
+        let tile = layout.avatar * (1 + Tuning.liftScale * lifts[slot].value)
+        let grown = layout.ringGap * (reduced ? 1 : seen) + layout.ringLine
+        let strength = Tuning.ringSoft + (Tuning.ringClear - Tuning.ringSoft) * clamp(firm.value, 0, 1)
+        return Ring(
+            center: layout.slots[slot].center + frame.trayLow - layout.trayLow,
+            depth: layout.trayDepth / 2 - frame.sunk,
+            half: tile / 2 + grown,
+            radius: tile * Size.tileCorner + grown,
+            line: layout.ringLine,
+            opacity: strength * seen
+        )
+    }
+
+    mutating func hold(_ on: Bool) {
+        firm.aim(on ? 1 : 0)
+        if on { passed = false }
+        mark()
+    }
+
+    private mutating func mark() {
+        for i in marks.indices where open != nil { marks[i].aim(i == open && !passed ? 1 : 0) }
     }
 
     var moving: Bool { pending != nil }
@@ -111,11 +156,15 @@ struct Stage {
             origin = slot
             center.snap(layout.slots[slot].center)
             half.snap(layout.restHalf)
+            firm.snap(firm.target)
             for i in presence.indices { presence[i].snap(i == slot ? 1 : 0) }
+            for i in marks.indices { marks[i].snap(i == slot ? firm.target : 0) }
         }
         let goal = clamp(height ?? tall.target, layout.shortest, layout.tallest)
         if hidden, !wasOpen { tall.snap(goal) } else { tall.aim(goal, spec: layout.isTop ? Tuning.depthOpen : Tuning.lengthOpen) }
         for i in presence.indices { presence[i].aim(i == slot ? 1 : 0) }
+        passed = false
+        mark()
         center.aim(layout.dialogCenter(slot: slot, length: length), spec: Tuning.travel)
         half.aim(length / 2, spec: Tuning.lengthOpen)
         depth.aim(deep, spec: Tuning.depthOpen)
@@ -144,6 +193,12 @@ struct Stage {
 
     mutating func hover(_ slot: Int?) {
         hovered = slot
+        if slot == nil || slot == open {
+            passed = false
+        } else if let open, firm.target == 0, chosen(open, in: frame) < Tuning.ringStart {
+            passed = true
+        }
+        mark()
         for i in lifts.indices { lifts[i].aim(i == slot ? 1 : 0) }
     }
 
@@ -183,6 +238,7 @@ struct Stage {
         layout = next
         for keep in [\Stage.trayLow, \Stage.trayHigh, \Stage.center] as [WritableKeyPath<Stage, Spring>] { self[keyPath: keep].value += shift }
         resize(&presence, count, Tuning.swap)
+        resize(&marks, count, Tuning.swap)
         resize(&lifts, count, Tuning.lift)
         trayLow.aim(next.trayLow, spec: spec)
         trayHigh.aim(next.trayHigh, spec: spec)
@@ -210,11 +266,16 @@ struct Stage {
         }
     }
 
-    mutating func move(slot from: Int?, to next: Int?) {
-        guard let from, let next, from != next, presence.indices.contains(next), presence.indices.contains(from) else { return }
-        presence.swapAt(from, next)
-        if open == from { open = next }
-        if origin == from { origin = next }
+    mutating func remap(count: Int, _ place: (Int) -> Int?) {
+        for springs in [\Stage.presence, \Stage.marks] as [WritableKeyPath<Stage, [Spring]>] {
+            var next = Array(repeating: Spring(0, spec: Tuning.swap), count: count)
+            for (slot, spring) in self[keyPath: springs].enumerated() {
+                if let to = place(slot), next.indices.contains(to) { next[to] = spring }
+            }
+            self[keyPath: springs] = next
+        }
+        if let slot = open.flatMap(place) { open = slot }
+        if let slot = place(origin) { origin = slot }
     }
 
     private func resize(_ springs: inout [Spring], _ count: Int, _ spec: SpringSpec) {
@@ -239,11 +300,13 @@ struct Stage {
         depth.step(dt)
         tall.step(dt)
         wide.step(dt)
+        firm.step(dt, scale: 0.05)
         out.step(dt, scale: 0.05)
         sheet.step(dt, scale: 0.05)
         grip.step(dt, scale: 0.05)
         words.step(dt, scale: 0.05)
         for i in presence.indices { presence[i].step(dt, scale: 0.05) }
+        for i in marks.indices { marks[i].step(dt, scale: 0.05) }
         for i in lifts.indices { lifts[i].step(dt, scale: 0.05) }
         if reduced {
             let change = dt / Tuning.reducedFade
@@ -264,8 +327,8 @@ struct Stage {
 
     var still: Bool {
         guard pending == nil, [trayLow, trayHigh, center, half, depth, tall, wide].allSatisfy({ $0.settled() }) else { return false }
-        guard out.settled(scale: 0.05), sheet.settled(scale: 0.05), grip.settled(scale: 0.05), words.settled(scale: 0.05) else { return false }
-        guard (presence + lifts).allSatisfy({ $0.settled(scale: 0.05) }) else { return false }
+        guard out.settled(scale: 0.05), sheet.settled(scale: 0.05), grip.settled(scale: 0.05), words.settled(scale: 0.05), firm.settled(scale: 0.05) else { return false }
+        guard (presence + marks + lifts).allSatisfy({ $0.settled(scale: 0.05) }) else { return false }
         return !reduced || (open == nil ? openness <= 0 : fade == 1)
     }
 }

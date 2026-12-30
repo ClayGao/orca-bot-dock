@@ -20,6 +20,7 @@ At the top of the screen, the dock also says how many things wait for you, or ho
 - **Point at a tile.** Its chat grows out of the edge after a short moment, so passing over the dock opens nothing. Point at another tile and the chat changes.
 - **Move away** and it shrinks back.
 - **Click a tile** to keep its chat open while you do something else. Typing in it or opening a menu keeps it open too. Click the same tile again to close it.
+- **The white ring** marks the bot whose chat is open. A soft ring means the chat closes when you move away, a clear one means it stays.
 - **Close it** with ×, with Esc, or by clicking anywhere outside.
 
 The dock does not take the keyboard until you click into the message box. When the chat closes, the keyboard goes back to the app you were in.

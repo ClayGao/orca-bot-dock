@@ -47,7 +47,7 @@ struct AvatarTile: View {
     let size: Double
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: size * 0.31, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: size * Size.tileCorner, style: .continuous)
         ZStack {
             if let image = bot?.image {
                 shape.fill(Look.raised)

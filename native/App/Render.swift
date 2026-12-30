@@ -119,10 +119,10 @@ enum Studio {
     static func ready(_ dock: Dock, _ camera: Camera) {
         for _ in 0..<3 { camera.settle(3); dock.finish() }
         guard let slot = dock.stage.open else { return }
-        let sheet = dock.sheet
+        let (sheet, kept) = (dock.sheet, dock.intent.pinned)
         dock.close()
         dock.finish()
-        dock.present(slot, sheet: sheet)
+        if kept { dock.present(slot, sheet: sheet) } else { dock.rest(on: slot) }
         for _ in 0..<3 { camera.settle(3); dock.finish() }
     }
 

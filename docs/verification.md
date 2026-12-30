@@ -1,6 +1,6 @@
 # Verification
 
-What was checked about Orca and macOS while building 0.1.0 and 0.2.0, how, and what is still open. Checked on 2026-12-29 and 2026-12-30, on one Mac with Apple silicon, macOS 27, Swift 6.2.1 from the Command Line Tools, and Orca 1.4.324 to 1.4.326.
+What was checked about Orca and macOS while building 0.1.0 to 0.2.1, how, and what is still open. Checked on 2026-12-29 and 2026-12-30, on one Mac with Apple silicon, macOS 27, Swift 6.2.1 from the Command Line Tools, and Orca 1.4.324 to 1.4.326.
 
 ## Seen on a real Mac
 
@@ -8,6 +8,8 @@ What was checked about Orca and macOS while building 0.1.0 and 0.2.0, how, and w
 - It lists bots from two computers: the Mac itself and a paired one.
 - It does not take the keyboard from the app in front.
 - It uses almost no CPU while idle.
+- Picking an answer. On 2026-12-30, two real questions were answered with a click in the dock, and both answers reached the chat, 4 and 7 seconds later.
+- Sending a message you typed. On 2026-12-30, one message in Chinese was sent while the bot was busy. The dock showed it as "Queued", and it reached the chat when the bot had finished its reply.
 
 ## Not tried on a real screen
 
@@ -17,10 +19,11 @@ What was checked about Orca and macOS while building 0.1.0 and 0.2.0, how, and w
 - A second Mac, an Intel Mac, and any macOS before 27. The program is built for macOS 14 or later.
 - Installing from GitHub from start to end.
 - The left edge and the top, and dragging the dock.
-- Sending a message or an answer, "Say it now", `/compact`, "Open in Orca", and switching between chats.
+- A message to a bot on another computer, "Say it now", `/compact`, "Open in Orca", and switching between chats.
 - Dragging files onto the dock, and whether macOS asks before the dock reads a pasted picture.
 - Esc, clicks that pass through the empty space around the dock, and the keyboard going back to the app in front.
-- Input methods, more than one display, and dropped frames.
+- VoiceOver. A test only reads what the dock reports to it.
+- Input methods: pressing Enter while one is still composing. Also more than one display, and dropped frames.
 
 These parts have tests or pictures drawn off screen. That shows the logic and the look, not how macOS behaves.
 
@@ -64,13 +67,13 @@ Not when it was built on the same Mac. The build has an ad-hoc signature and no 
 
 ## Answering a question from the dock
 
-Checked on 2026-12-30 with Orca 1.4.326. Real questions were only read, never answered.
+Checked on 2026-12-30 with Orca 1.4.326. While it was built, real questions were only read.
 
 - `bot item show <uid> --after e<N-1>` returns the question event `e<N>` first, and everything after it. `data.ask` holds `context` and `questions[]` with `prompt`, `options[{label, detail}]` and `recommended`. It took 0.1 to 0.25 s. Some questions have no options, and some are plain text without `data.ask`; those are shown, and answered in the message box.
 - The answer is an ordinary message to the chat that asked: the option word for word, then `(Answer to item #N, question: …)`.
 - **A question or a permission in the middle of a turn gets no button.** `agent send` hands Orca a new user turn (read in the code). Orca answers those two through `agentSession.respondToQuestion` and `agentSession.respondToApproval`, which no `orca` command offers. In the dock they have no key to answer with, so no code path leads from them to a send.
 - Nothing is sent when the fresh read fails, when the question's words differ from what was on screen, or when its chat is closed, moved or waits for something else.
-- **Not tried:** a real answer.
+- **Tried on a real Mac:** two questions, answered with a click in the dock. Both answers reached the chat, 4 and 7 seconds later. Nothing else about answering was tried for real.
 
 ## Reading in the dock
 
@@ -94,7 +97,7 @@ A documented command that returns the page would change this. Until then the car
 
 ## Writing in the dock
 
-Checked on 2026-12-30 by reading the code of Orca 1.4.326. **Nothing was sent to a real bot, so everything here about what a bot does with a message still needs a real try.**
+Checked on 2026-12-30 by reading the code of Orca 1.4.326. One typed message was sent to a real bot that was busy: it waited in line and arrived. **No file, "Say it now" or `/compact` was sent to a real bot, so everything here about what a bot does with them still needs a real try.**
 
 **Files.** Orca writes a path into the text as `@/path`, or `@"/a path"` when it has a space or an `@`. A path with `"` is written `@'…'`, and one with both quotes escapes the `"`. The dock writes the same forms, one per line under the text. `agent send` takes text only. So a picture arrives as a path the bot opens itself, not as the picture that Orca's own field attaches. The dock's folder is outside a bot's own folders, so a bot with strict permissions may have to ask before it opens a file.
 
@@ -118,7 +121,7 @@ The dock takes the agent from `agent list`. An old chat that is no longer in tha
 
 **In line, or now.** Orca's reply to a send says whether the message was queued. The dock shows that, and falls back to whether the bot was working. A queued message stays in sight while the bot works. `--now` steers the running turn. A repeat after an unclear reply keeps `--now` and the same request ID.
 
-**Only a real screen can show:** dragging from Finder onto the dock, whether macOS asks before the dock reads a pasted picture, and Enter with a real input method. The tests use a made-up drag, a private clipboard and marked text in an unshown field.
+**Only a real screen can show:** dragging from Finder onto the dock, whether macOS asks before the dock reads a pasted picture, and Enter while a real input method is still composing. The tests use a made-up drag, a private clipboard and marked text in an unshown field.
 
 ## Speed
 

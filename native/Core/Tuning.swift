@@ -38,6 +38,9 @@ enum Tuning {
     static let dragStart = 3.0
     static let edgeBias = 0.04
     static let liftScale = 0.08
+    static let ringStart = 0.6
+    static let ringSoft = 0.35
+    static let ringClear = 0.92
 
     static let settleDistance = 0.02
     static let settleSpeed = 0.4
@@ -94,6 +97,12 @@ enum Size {
     static let edgeReach = 5.0
     static let shadowRoom = 64.0
     static let endRoom = 54.0
+
+    static let tileCorner = 0.31
+    static let ringGap = 3.0
+    static let ringLine = 2.0
+    static let topRingGap = 2.0
+    static let topRingLine = 1.5
 
     static let gripRadius = 20.0
     static let topGripRadius = 13.0

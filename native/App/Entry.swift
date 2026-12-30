@@ -27,8 +27,8 @@ enum Entry {
     nonisolated static let usage = """
     bot-dock --render <scene|all> --out <file|folder> [--place left|right|top] [--desk desktop|laptop] [--lang en|zh] [--scale 1|2] [--crop] [--solo]
     bot-dock --film open|close|interrupt|switch|drag|grow --out <folder> [--place ...] [--desk ...] [--lang ...] [--fps 60] [--reduced] [--solo]
-    bot-dock --showcase chat|ask|busy|files|left|top|paired|options --out <file> [--night] [--scale 2] [--crop 576x384]
-    bot-dock --showcase hero|drag --out <folder> [--night] [--scale 1.5] [--fps 60]
+    bot-dock --showcase chat|ask|busy|files|left|top|paired|options|ring-hover|ring-first|ring-reply|ring-picture|ring-last|ring-one --out <file> [--place left|right|top] [--night] [--scale 2] [--crop 576x384]
+    bot-dock --showcase hero|drag|walk|sweep|list --out <folder> [--place left|right|top] [--night] [--reduced] [--scale 1.5] [--fps 60]
     bot-dock --bench
     bot-dock --version
     bot-dock --live --state <folder> --plugin <key> --orca-pid <pid> [--orca <path>] [--headless]
@@ -89,14 +89,17 @@ enum Entry {
     }
 
     private static func showcase(_ args: [String]) {
-        guard let options = Options(args, values: ["showcase", "out", "scale", "fps", "crop"], flags: ["night"]),
+        guard let options = Options(args, values: ["showcase", "out", "scale", "fps", "crop", "place"], flags: ["night", "reduced"]),
               let name = options["showcase"], let out = options["out"],
               let scale = Double(options["scale"] ?? "2"), (1...4).contains(scale),
               let fps = Double(options["fps"] ?? "60"), (10...240).contains(fps) else { fail() }
         let sides = options["crop"].map { $0.split(separator: "x").compactMap { Double($0) } }
         if let sides, sides.count != 2 || !(100...Showcase.desk.size.width).contains(sides[0]) || !(100...Showcase.desk.size.height).contains(sides[1]) { fail() }
+        let place = options["place"].flatMap(Placement.init)
+        guard options["place"] == nil || place != nil else { fail() }
         offscreen()
-        guard let show = Showcase.make(name, night: options.flags.contains("night")) else { fail() }
+        guard let show = Showcase.make(name, night: options.flags.contains("night"), place: place) else { fail() }
+        show.dock.setReduced(options.flags.contains("reduced"))
         let done = Showcase.films.contains(name)
             ? show.film(name, fps: fps, scale: scale, into: out)
             : show.still(to: out, scale: scale, crop: sides.map { CGSize(width: $0[0], height: $0[1]) })

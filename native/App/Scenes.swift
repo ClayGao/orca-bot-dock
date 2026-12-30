@@ -167,6 +167,17 @@ extension Dock {
         pointer(at: stage.layout.toWindow(slotCenter, stage.layout.trayDepth / 2))
     }
 
+    func rest(on slot: Int) {
+        let real = clock
+        var now = real()
+        clock = { now }
+        pointer(at: CGPoint(x: -500, y: -500))
+        stage(hover: slot)
+        now += 1
+        wake()
+        clock = real
+    }
+
     func finish() {
         for _ in 0..<600 where !stage.still { step(1 / 60) }
     }

@@ -217,6 +217,10 @@ struct DockLayout: Equatable {
         isTop ? point.x - (screen.width - along) / 2 : point.y - (screen.height - along) / 2
     }
 
+    private var scale: Double { avatar / (isTop ? Size.topAvatar : Size.sideAvatar) }
+    var ringGap: Double { max(1, (isTop ? Size.topRingGap : Size.ringGap) * scale) }
+    var ringLine: Double { max(1, (isTop ? Size.topRingLine : Size.ringLine) * scale) }
+
     var gripRadius: Double { isTop ? Size.topGripRadius : Size.gripRadius }
     var gripLead: Double { Size.gripGap + gripRadius * 0.3 }
 
