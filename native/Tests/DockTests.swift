@@ -417,6 +417,156 @@ func dockTests() async {
         }
     }
 
+    await Check.test("the larger size grows from the same edge, keeps the text in view, and is remembered") {
+        for place in Placement.allCases {
+            let store = Fixtures.store(words, bots: 3)
+            let dock = Dock(store: store, placement: place, surroundings: Surroundings(screen: desk))
+            var saved: [(CGSize?, CGSize)] = []
+            dock.onSize = { saved.append(($0, $1)) }
+            dock.present(1); dock.finish()
+            let normal = dock.stage.frame
+            let window = dock.stage.layout.window
+            for large in [true, false] {
+                var last = dock.stage.frame
+                dock.toggleSize()
+                Check.that(dock.isLarge == large, "\(place) switched")
+                var frames = 0
+                while !dock.stage.still, frames < 400 {
+                    dock.step(1 / 120)
+                    frames += 1
+                    let f = dock.stage.frame
+                    Check.that(f.contentOpacity > 0.95, "\(place) text stays, \(f.contentOpacity)")
+                    Check.that(abs(f.boxDepth - last.boxDepth) < 40 && abs(f.boxHalf - last.boxHalf) < 40, "\(place) no jump")
+                    let layout = dock.stage.layout
+                    Check.that(f.boxDepth + 20 < (layout.isTop ? layout.window.height : layout.window.width), "\(place) never cut by its window")
+                    Check.that(f.trayLow == last.trayLow, "\(place) avatars stay")
+                    last = f
+                }
+                Check.that(frames < 400, "\(place) settles")
+            }
+            let after = dock.stage.frame
+            Check.that(abs(after.boxDepth - normal.boxDepth) < 0.1 && abs(after.boxHalf - normal.boxHalf) < 0.1 && dock.stage.layout.window == window, "\(place) back as it was")
+            Check.that(saved.count == 2 && saved[0].0 == Size.large && saved[1].0 == nil, "\(place) \(saved)")
+        }
+    }
+
+    await Check.test("an edge follows the pointer, within limits, and only when a chat is open") {
+        for place in Placement.allCases {
+            let store = Fixtures.store(words, bots: 3)
+            let dock = Dock(store: store, placement: place, surroundings: Surroundings(screen: desk))
+            var saved: [CGSize?] = []
+            dock.onSize = { size, _ in saved.append(size) }
+            @MainActor func screen(_ u: Double, _ v: Double) -> CGPoint {
+                let layout = dock.stage.layout
+                let along = u + ((place == .top ? desk.width : desk.height) - layout.along) / 2
+                return switch place {
+                case .left: CGPoint(x: v, y: along)
+                case .right: CGPoint(x: desk.width - v, y: along)
+                case .top: CGPoint(x: along, y: v)
+                }
+            }
+            let far = { () -> Zone in dock.zone(u: dock.stage.frame.boxCenter, v: dock.stage.frame.boxDepth - 1) }
+            if case .edge = far() { Check.that(false, "closed") }
+            dock.present(1)
+            for _ in 0..<4 { dock.step(1 / 60) }
+            if case .edge = far() { Check.that(false, "still opening") }
+            dock.finish()
+            Check.that(far() == .edge(Edges(far: true)), "\(place) far edge \(far())")
+            let f = dock.stage.frame
+            Check.that(dock.zone(u: f.boxHigh - 1, v: f.boxDepth / 2 + 20) == .edge(Edges(high: true)), "\(place) side edge")
+            Check.that(dock.zone(u: f.boxHigh - 9, v: f.boxDepth - 9) == .edge(Edges(far: true, high: true)), "\(place) corner")
+            Check.that(dock.zone(u: f.boxCenter, v: f.boxDepth / 2) == .dialog && dock.zone(u: f.boxHigh + 12, v: f.boxDepth / 2) == .outside, "\(place) inside and outside")
+            dock.grasp(Edges(far: true, high: true))
+            for step in 1...20 {
+                let (u, v) = (f.boxHigh + Double(step) * 3, f.boxDepth + Double(step) * 8)
+                dock.pull(to: screen(u, v))
+                dock.step(1 / 60)
+                Check.that(abs(dock.stage.frame.boxHigh - u) < 0.5 && abs(dock.stage.frame.boxDepth - v) < 0.5, "\(place) follows: \(dock.stage.frame.boxHigh) for \(u), \(dock.stage.frame.boxDepth) for \(v)")
+            }
+            dock.pointer(at: CGPoint(x: -400, y: -400))
+            Check.that(dock.stage.open == 1 && dock.intent.pinned, "\(place) stays open while pulled")
+            dock.pull(to: screen(dock.stage.layout.along * 2, 5000)); dock.step(1 / 60)
+            Check.that(dock.stage.frame.boxHigh < dock.stage.layout.along && dock.stage.frame.boxDepth < (place == .top ? desk.height : desk.width) * 0.95, "\(place) largest")
+            dock.pull(to: screen(dock.stage.frame.boxCenter, 60)); dock.step(1 / 60)
+            Check.that(dock.stage.layout.dialogSize.width >= Size.narrowest - 0.1 && dock.stage.layout.dialogSize.height >= 299, "\(place) smallest \(dock.stage.layout.dialogSize)")
+            Check.that(saved.isEmpty, "\(place) saved at the end only")
+            dock.letGo()
+            dock.finish()
+            Check.that(saved.count == 1 && saved[0] == dock.stage.layout.dialogSize, "\(place) saved \(saved)")
+            let size = dock.stage.layout.dialogSize
+            dock.toggleSize(); dock.finish(); dock.toggleSize(); dock.finish()
+            Check.that(dock.stage.layout.dialogSize == size, "\(place) the button comes back to it")
+            dock.close()
+            Check.that(dock.pulling == nil && dock.edge == nil, "\(place) nothing held")
+        }
+    }
+
+    await Check.test("a saved size survives a restart, and a broken one is dropped") {
+        let path = NSTemporaryDirectory() + "bot-dock-size-\(UUID().uuidString).json"
+        defer { try? FileManager.default.removeItem(atPath: path) }
+        var prefs = Prefs()
+        prefs.size = [700, 610]
+        prefs.usual = [700, 610]
+        prefs.save(path)
+        Check.that(Prefs.size(Prefs.load(path).size) == CGSize(width: 700, height: 610), "kept")
+        for bad in [nil, [], [1], [-5, 300], [.infinity, 2], [1, 2, 3]] as [[Double]?] { Check.that(Prefs.size(bad) == nil, "\(String(describing: bad))") }
+        for place in Placement.allCases {
+            let small = DockLayout.make(placement: place, count: 8, screen: CGSize(width: 1024, height: 640), notch: nil, labelWidth: 60, dialog: CGSize(width: 5000, height: 5000))
+            Check.that(small.window.width <= 1024 && small.window.height <= 640 && small.dialogLength < small.along, "\(place) fits a small screen")
+        }
+    }
+
+    await Check.test("a link to an item opens its question, or its description") {
+        let orca = FakeOrca { args in
+            args.contains("27") ? .success(["item": ["number": 27, "title": "Pots", "status": "done", "description": "Two pots", "doneMeans": "x"], "events": [[String: Any]]()]) : .failure(CallFailure(code: "not_found"))
+        }
+        let store = Store(runner: orca, words: words)
+        store.bots = Fixtures.store(words, bots: 2).bots
+        store.bots[1].host = Host(on: "attic", name: "Attic")
+        Fixtures.ask(store, 0)
+        let dock = Dock(store: store, placement: .right, surroundings: Surroundings(screen: desk))
+        dock.present(0); dock.finish()
+        store.folded = [store.bots[0].id]
+        Check.that(dock.follow(URL(string: "item:12")!, from: store.bots[0]) && dock.sheet == nil && store.folded.isEmpty && orca.calls.allSatisfy { !$0.contains("12") }, "a waiting question")
+        Check.that(dock.follow(URL(string: "item:27")!, from: store.bots[0]) && dock.sheet == .item, "another item")
+        Check.that(await Check.until { store.peek?.info?.description == "Two pots" }, "read")
+        Check.that(dock.follow(URL(string: "item:27")!, from: store.bots[1]) && dock.sheet == .item, "from a bot elsewhere")
+        Check.that(await Check.until { store.peek?.info != nil } && orca.calls.last?.suffix(3) == ["--environment", "attic", "--json"], "asks that computer")
+        Check.that(dock.follow(URL(string: "item:7")!, from: store.bots[0]), "a missing one")
+        Check.that(await Check.until { store.peek?.failed == true }, "says so")
+        Check.that(!dock.follow(URL(string: "https://example.com")!, from: store.bots[0]), "web links go on")
+    }
+
+    await Check.test("pictures are only read from Orca's own places") {
+        let room = URL(fileURLWithPath: NSTemporaryDirectory()).appending(path: "pictures-\(UUID().uuidString)")
+        let other = URL(fileURLWithPath: NSTemporaryDirectory()).appending(path: "private-\(UUID().uuidString)")
+        for folder in [room, other] { try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true) }
+        let data = Fixtures.picture().tiffRepresentation.flatMap(NSBitmapImageRep.init)!.representation(using: .png, properties: [:])!
+        for file in [room.appending(path: "a b.png"), other.appending(path: "secret.png"), room.appending(path: "notes.txt")] { try data.write(to: file) }
+        try FileManager.default.createSymbolicLink(at: room.appending(path: "trick.png"), withDestinationURL: other.appending(path: "secret.png"))
+        let places = [String(cString: realpath(room.path, nil)!) + "/"]
+        for (path, fine) in [("/a b.png", true), ("/a%20b.png", true), ("/trick.png", false), ("/notes.txt", false), ("/none.png", false), ("/../\(other.lastPathComponent)/secret.png", false)] {
+            Check.that((Pictures.file(room.path + path, places: places) != nil) == fine, path)
+        }
+        Check.that(Pictures.file("a.png", places: places) == nil && Pictures.file("https://example.com/a.png", places: places) == nil, "no relative paths, no network")
+        let loaded = await Pictures.load(room.appending(path: "a b.png"))
+        Check.that(loaded != nil, "loads")
+    }
+
+    await Check.test("at least fifteen messages are on screen to scroll, earlier ones one press away") {
+        let store = Fixtures.store(words, bots: 1)
+        let chat = store.bots[0].chat!
+        var lines: [Line] = []
+        for n in 0..<70 { lines += [.bot("\(n)"), .tools([ToolUse(name: "x", count: 1)])] }
+        let talk = Talk(lines: lines)
+        let shown = { lines.count - store.start(of: talk, in: chat) }
+        Check.that(shown() >= 2 * 15 && shown() < 60, "\(shown())")
+        store.showEarlier(in: chat)
+        Check.that(shown() >= 60, "more")
+        for _ in 0..<4 { store.showEarlier(in: chat) }
+        Check.that(shown() == lines.count, "all")
+    }
+
     await Check.test("avatars come from the bot folders, and only from there") {
         let root = URL(fileURLWithPath: NSTemporaryDirectory()).appending(path: UUID().uuidString)
         let picture = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 4, pixelsHigh: 4, bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!.representation(using: .png, properties: [:])!

@@ -27,8 +27,6 @@ orca plugin inspect . --json
 orca plugin dev load .
 ```
 
-Don't run `validate` while a build is running: the build's temporary files make it fail.
-
 The last command stops the first time, lists what the plugin may do, and prints the command that approves it. After that the worker builds the program and the dock appears. It replaces a dock from an installed Bot Dock, because both use the same folder.
 
 ## Drawing without a window
@@ -42,6 +40,8 @@ build/bot-dock --render open --out open.png --place right --desk desktop --lang 
 `--render all` with a folder writes every scene. `--film open` with a folder writes one picture per frame. `build/bot-dock --help` prints every option.
 
 **`scripts/pictures.sh`** makes every picture in `docs/images/` and `media/`. It needs `ffmpeg` and `rsvg-convert`, takes about a minute, and opens no window. The sample bots, the desktop and the pointer's route are in `native/App/Showcase.swift`. The dock itself is drawn by the same code that runs in Orca.
+
+**`scripts/scenes.sh <folder> <scene…>`** draws the scenes you name, in English and Chinese, into `out/<folder>/`.
 
 **`scripts/media.sh`** writes a larger set of plain pictures and films to `out/`, to look at while changing the dock.
 

@@ -80,17 +80,16 @@ func motionTests() async {
         Check.that((0..<3).map { stage.opacity(of: $0) } == [0, 0, 1], "only the last one")
     }
 
-    await Check.test("words come after the shape and leave before it") {
+    await Check.test("words come with the shape and leave before it") {
         var stage = Stage(layout: layout(.right))
         stage.show(1)
-        var shapeAt: Double?
-        var wordsAt: Double?
-        for n in 0..<120 {
+        var dark = 0
+        for _ in 0..<120 {
             stage.step(1 / 120)
-            if shapeAt == nil, stage.openness > 0.5 { shapeAt = Double(n) }
-            if wordsAt == nil, stage.frame.contentOpacity > 0.5 { wordsAt = Double(n) }
+            if stage.openness > 0.12, stage.frame.contentOpacity < 0.3 { dark += 1 }
+            if stage.openness > 0.35 { Check.that(stage.frame.contentOpacity > 0.8, "readable at \(stage.openness): \(stage.frame.contentOpacity)") }
         }
-        Check.that(shapeAt! < wordsAt!, "in \(shapeAt!) \(wordsAt!)")
+        Check.that(dark <= 2, "never a large empty shape, \(dark) frames")
         run(&stage, 2)
         stage.hide()
         var goneAt: Double?
@@ -99,6 +98,19 @@ func motionTests() async {
             if stage.frame.contentOpacity < 0.02 { goneAt = Double(n); Check.that(stage.openness > 0.4, "gone while the shape is still \(stage.openness)") }
         }
         Check.that(goneAt != nil, "leaves")
+    }
+
+    await Check.test("words never jump when the opening is turned around") {
+        var stage = Stage(layout: layout(.right))
+        var last = 0.0
+        for n in 0..<240 {
+            if [0, 30, 66].contains(n) { stage.show(1) }
+            if [18, 48, 120].contains(n) { stage.hide() }
+            stage.step(1 / 120)
+            let now = stage.frame.contentOpacity
+            Check.that(abs(now - last) < 0.3, "from \(last) to \(now) at \(n)")
+            last = now
+        }
     }
 
     await Check.test("with reduced motion the shape does not travel") {

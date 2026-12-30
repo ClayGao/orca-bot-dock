@@ -3,6 +3,14 @@ import SwiftUI
 
 final class ComposerText: NSTextView {
     var focused: (Bool) -> Void = { _ in }
+    var steer: () -> Void = {}
+    var takes: ((Pasted) -> Bool)?
+
+    override func updateDragTypeRegistration() { unregisterDraggedTypes() }
+
+    func paste(from board: NSPasteboard) {
+        guard let takes, takes(Pasted.read(board)) else { return pasteAsPlainText(nil) }
+    }
 
     override var needsPanelToBecomeKey: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -26,7 +34,8 @@ final class ComposerText: NSTextView {
         }
         switch (event.charactersIgnoringModifiers?.lowercased(), flags.contains(.shift)) {
         case ("c", false): copy(nil)
-        case ("v", _): pasteAsPlainText(nil)
+        case ("\r", false) where !hasMarkedText(): steer()
+        case ("v", _): paste(from: .general)
         case ("x", false): cut(nil)
         case ("a", false): selectAll(nil)
         case ("z", false): undoManager?.undo()
@@ -44,6 +53,8 @@ struct Composer: NSViewRepresentable {
     var onSend: () -> Void
     var onEscape: () -> Void
     var onFocus: (Bool) -> Void
+    var onSteer: (() -> Void)?
+    var onPaste: ((Pasted) -> Bool)?
 
     static let tallest = 118.0
 
@@ -53,6 +64,8 @@ struct Composer: NSViewRepresentable {
         let view = ComposerText(usingTextLayoutManager: false)
         view.delegate = context.coordinator
         view.focused = { [weak coordinator = context.coordinator] on in coordinator?.parent.onFocus(on) }
+        view.steer = { [weak coordinator = context.coordinator] in coordinator.map { ($0.parent.onSteer ?? $0.parent.onSend)() } }
+        if onPaste != nil { view.takes = { [weak coordinator = context.coordinator] in coordinator?.parent.onPaste?($0) ?? false } }
         view.isRichText = false
         view.allowsUndo = true
         view.drawsBackground = false
@@ -110,10 +123,13 @@ struct Composer: NSViewRepresentable {
         }
 
         func textView(_ view: NSTextView, doCommandBy selector: Selector) -> Bool {
+            if view.hasMarkedText() { return false }
             switch selector {
-            case #selector(NSResponder.insertNewline(_:)):
-                if NSApp.currentEvent?.modifierFlags.contains(.shift) == true { return false }
+            case #selector(NSResponder.insertNewline(_:)) where NSApp.currentEvent?.modifierFlags.contains(.shift) != true:
                 parent.onSend()
+                return true
+            case #selector(NSResponder.insertNewline(_:)), #selector(NSResponder.insertLineBreak(_:)), #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):
+                view.insertText("\n", replacementRange: view.selectedRange())
                 return true
             case #selector(NSResponder.cancelOperation(_:)):
                 parent.onEscape()

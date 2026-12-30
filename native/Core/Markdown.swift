@@ -1,12 +1,15 @@
 import Foundation
 
-enum Block: Equatable {
+indirect enum Block: Equatable {
     case paragraph(String)
     case heading(Int, String)
     case item(depth: Int, marker: String, text: String)
-    case code(String)
-    case quote(String)
+    case code(String, language: String = "")
+    case quote([Block])
     case table([[String]])
+    case image(String, source: String)
+    case visual(String, file: String)
+    case inside(depth: Int, Block)
     case rule
 }
 
@@ -14,48 +17,69 @@ enum Markdown {
     static func blocks(_ source: String) -> [Block] {
         var out: [Block] = []
         var prose: [String] = []
-        let lines = source.replacingOccurrences(of: "\r\n", with: "\n").components(separatedBy: "\n")
+        var indents: [Int] = []
+        var gap = false
+        let lines = source.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\t", with: "    ").components(separatedBy: "\n")
         var i = 0
 
+        func put(_ block: Block, at indent: Int) {
+            while let last = indents.last, indent <= last { indents.removeLast() }
+            out.append(indents.isEmpty ? block : .inside(depth: min(3, indents.count - 1), block))
+        }
         func flush() {
-            if !prose.isEmpty { out.append(.paragraph(prose.joined(separator: "\n"))) }
+            if !prose.isEmpty { put(.paragraph(prose.joined(separator: "\n")), at: proseIndent) }
             prose = []
         }
+        var proseIndent = 0
 
         while i < lines.count {
             let line = lines[i]
             let trimmed = line.trimmingCharacters(in: .whitespaces)
+            let indent = line.prefix(while: { $0 == " " }).count
+            if trimmed.isEmpty {
+                flush()
+                gap = true
+                i += 1
+                continue
+            }
+            defer { gap = false }
             if let fence = fenceMark(trimmed) {
                 flush()
                 var body: [String] = []
                 i += 1
                 while i < lines.count, !closes(lines[i], fence) {
-                    body.append(lines[i])
+                    body.append(String(lines[i].dropFirst(min(indent, lines[i].prefix(while: { $0 == " " }).count))))
                     i += 1
                 }
                 i += 1
                 while body.last?.trimmingCharacters(in: .whitespaces).isEmpty == true { body.removeLast() }
-                if !body.isEmpty { out.append(.code(body.joined(separator: "\n"))) }
+                let language = trimmed.drop(while: { $0 == fence.first }).trimmingCharacters(in: .whitespaces)
+                if !body.isEmpty { put(.code(body.joined(separator: "\n"), language: String(language.prefix(while: { !$0.isWhitespace }).prefix(20))), at: indent) }
                 continue
             }
-            if trimmed.isEmpty {
+            if let visual = visual(trimmed) {
                 flush()
+                put(visual, at: indent)
+            } else if let image = image(trimmed) {
+                flush()
+                put(image, at: indent)
             } else if let (level, text) = heading(trimmed) {
                 flush()
-                out.append(.heading(level, text))
+                put(.heading(level, text), at: indent)
             } else if isRule(trimmed) {
                 flush()
-                out.append(.rule)
+                put(.rule, at: indent)
             } else if trimmed.hasPrefix(">") {
                 flush()
                 var quoted: [String] = []
                 while i < lines.count {
                     let next = lines[i].trimmingCharacters(in: .whitespaces)
                     guard next.hasPrefix(">") else { break }
-                    quoted.append(String(next.drop(while: { $0 == ">" || $0 == " " })))
+                    let rest = next.dropFirst()
+                    quoted.append(String(rest.first == " " ? rest.dropFirst() : rest))
                     i += 1
                 }
-                out.append(.quote(quoted.joined(separator: "\n")))
+                put(.quote(blocks(quoted.joined(separator: "\n"))), at: indent)
                 continue
             } else if trimmed.contains("|"), i + 1 < lines.count, isTableRule(lines[i + 1]) {
                 flush()
@@ -66,20 +90,39 @@ enum Markdown {
                     i += 1
                 }
                 let width = rows[0].count
-                out.append(.table(rows.map { Array(($0 + Array(repeating: "", count: width)).prefix(width)) }))
+                put(.table(rows.map { Array(($0 + Array(repeating: "", count: width)).prefix(width)) }), at: indent)
                 continue
-            } else if let item = item(line) {
+            } else if let (marker, text) = item(trimmed) {
                 flush()
-                out.append(item)
-            } else if case .item(let depth, let marker, let text)? = out.last, prose.isEmpty, line.hasPrefix("  "), i > 0, !lines[i - 1].trimmingCharacters(in: .whitespaces).isEmpty {
+                while let last = indents.last, indent <= last { indents.removeLast() }
+                indents.append(indent)
+                out.append(.item(depth: min(3, indents.count - 1), marker: marker, text: text))
+            } else if !gap, prose.isEmpty, case .item(let depth, let marker, let text)? = out.last {
                 out[out.count - 1] = .item(depth: depth, marker: marker, text: text + "\n" + trimmed)
             } else {
+                if prose.isEmpty { proseIndent = indent }
                 prose.append(trimmed)
             }
             i += 1
         }
         flush()
         return out
+    }
+
+    private static func visual(_ line: String) -> Block? {
+        guard line.hasPrefix("::orca-visual{") else { return nil }
+        func part(_ name: String) -> String {
+            guard let found = line.range(of: "\(name)=\"", options: .literal) else { return "" }
+            return String(line[found.upperBound...].prefix { $0 != "\"" })
+        }
+        let title = part("title")
+        return .visual(title, file: part("file"))
+    }
+
+    private static func image(_ line: String) -> Block? {
+        guard line.hasPrefix("!["), line.hasSuffix(")"), let middle = line.range(of: "]("), !line[middle.upperBound...].dropLast().contains(")") else { return nil }
+        let source = line[middle.upperBound...].dropLast().trimmingCharacters(in: CharacterSet(charactersIn: " <>"))
+        return .image(String(line[line.index(line.startIndex, offsetBy: 2)..<middle.lowerBound]), source: source.components(separatedBy: " \"")[0])
     }
 
     private static func fenceMark(_ line: String) -> String? {
@@ -115,24 +158,37 @@ enum Markdown {
     private static func cells(_ line: String) -> [String] {
         var row = line
         if row.hasPrefix("|") { row.removeFirst() }
-        if row.hasSuffix("|") { row.removeLast() }
-        return row.components(separatedBy: "|").map { $0.trimmingCharacters(in: .whitespaces) }
+        if row.hasSuffix("|"), !row.hasSuffix("\\|") { row.removeLast() }
+        var cells = [""]
+        var (code, skip) = (false, false)
+        for letter in row {
+            if skip {
+                cells[cells.count - 1] += letter == "|" ? "|" : "\\" + String(letter)
+                skip = false
+            } else if letter == "\\" {
+                skip = true
+            } else if letter == "|", !code {
+                cells.append("")
+            } else {
+                if letter == "`" { code.toggle() }
+                cells[cells.count - 1].append(letter)
+            }
+        }
+        if skip { cells[cells.count - 1] += "\\" }
+        return cells.map { $0.trimmingCharacters(in: .whitespaces) }
     }
 
-    private static func item(_ line: String) -> Block? {
-        let expanded = line.replacingOccurrences(of: "\t", with: "    ")
-        let indent = expanded.prefix(while: { $0 == " " }).count
-        let rest = expanded.dropFirst(indent)
-        guard let first = rest.first else { return nil }
+    private static func item(_ line: String) -> (marker: String, text: String)? {
+        guard let first = line.first else { return nil }
         var marker = ""
         var text = ""
-        if "-*+•".contains(first), rest.dropFirst().first == " " {
+        if "-*+•".contains(first), line.dropFirst().first == " " {
             marker = "•"
-            text = String(rest.dropFirst(2))
+            text = String(line.dropFirst(2))
         } else {
-            let digits = rest.prefix(while: { $0.isASCII && $0.isNumber })
+            let digits = line.prefix(while: { $0.isASCII && $0.isNumber })
             guard (1...3).contains(digits.count) else { return nil }
-            let after = rest.dropFirst(digits.count)
+            let after = line.dropFirst(digits.count)
             guard let dot = after.first, ".)".contains(dot), after.dropFirst().first == " " else { return nil }
             marker = "\(digits)."
             text = String(after.dropFirst(2))
@@ -142,7 +198,7 @@ enum Markdown {
             marker = mark
             text = String(text.dropFirst(box.count))
         }
-        return .item(depth: min(3, indent / 2), marker: marker, text: text)
+        return (marker, text)
     }
 
     static func inline(_ source: String) -> AttributedString {
@@ -150,9 +206,37 @@ enum Markdown {
         let options = AttributedString.MarkdownParsingOptions(allowsExtendedAttributes: false, interpretedSyntax: .inlineOnlyPreservingWhitespace, failurePolicy: .returnPartiallyParsedIfPossible)
         guard var parsed = try? AttributedString(markdown: text, options: options) else { return AttributedString(source) }
         for run in parsed.runs {
-            if let link = run.link, !isWeb(link) { parsed[run.range].link = nil }
+            guard let link = run.link else { continue }
+            let bare = String(parsed[run.range].characters).contains("://")
+            if bare || !isWeb(link) && itemNumber(link) == nil { parsed[run.range].link = nil }
         }
+        linkBareAddresses(&parsed)
         return parsed
+    }
+
+    private static func linkBareAddresses(_ text: inout AttributedString) {
+        let plain = String(text.characters)
+        guard plain.contains("://") else { return }
+        var from = plain.startIndex
+        while let found = plain.range(of: #"https?://[^\s<>"'`，。、；：！？（）「」『』【】]+"#, options: .regularExpression, range: from..<plain.endIndex) {
+            from = found.upperBound
+            var address = String(plain[found])
+            while let last = address.last, ".,;:!?)]}*_".contains(last) {
+                if last == ")", address.filter({ $0 == "(" }).count >= address.filter({ $0 == ")" }).count { break }
+                address.removeLast()
+            }
+            guard let url = URL(string: address), isWeb(url) else { continue }
+            let start = text.index(text.startIndex, offsetByCharacters: plain.distance(from: plain.startIndex, to: found.lowerBound))
+            let range = start..<text.index(start, offsetByCharacters: address.count)
+            let busy = text[range].runs.contains { $0.link != nil || $0.inlinePresentationIntent?.contains(.code) == true }
+            if !busy { text[range].link = url }
+        }
+    }
+
+    static func itemNumber(_ url: URL) -> Int? {
+        let text = url.absoluteString
+        guard Commands.fits(text, "item:[1-9][0-9]{0,9}") else { return nil }
+        return Int(text.dropFirst(5))
     }
 
     static func isWeb(_ url: URL) -> Bool {

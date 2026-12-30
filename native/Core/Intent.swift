@@ -1,10 +1,19 @@
 import Foundation
 
+struct Edges: Equatable {
+    var far = false
+    var low = false
+    var high = false
+
+    var any: Bool { far || low || high }
+}
+
 enum Zone: Equatable {
     case avatar(Int)
     case tray
     case grip
     case dialog
+    case edge(Edges)
     case outside
 }
 
@@ -51,7 +60,7 @@ struct Intent {
         case .avatar(let slot):
             if muted == zone || pinned && open != slot || open == slot { return }
             deadline = now + (open == nil ? Tuning.openDelay : Tuning.switchDelay)
-        case .tray, .grip, .dialog:
+        case .tray, .grip, .dialog, .edge:
             return
         case .outside:
             last = nil
@@ -75,7 +84,7 @@ struct Intent {
             guard open != nil, !pinned else { return .none }
             open = nil
             return .close
-        case .tray, .grip, .dialog:
+        case .tray, .grip, .dialog, .edge:
             return .none
         }
     }

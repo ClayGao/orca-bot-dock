@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto'
 import { accessSync, constants, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import net from 'node:net'
+import { homedir } from 'node:os'
 import { join } from 'node:path'
 
 export const DEFAULT_ORCA = '/Applications/Orca.app/Contents/Resources/bin/orca'
 export const MAX_STARTS = 3
 export const START_WINDOW_MS = 5 * 60 * 1000
-const BINARY = /^bot-dock-[0-9a-f]{16}$/
+const BINARY = /^bot-dock-[0-9a-f]{16}(\.new\.\d+)?$/
 const KEEP_ENV = ['HOME', 'USER', 'LOGNAME', 'TMPDIR', 'LANG', 'ORCA_USER_DATA_PATH']
 
 export const VERBS = Object.freeze(['hello', 'nudge', 'toggle', 'show', 'hide', 'open', 'close', 'quit', 'place left', 'place right', 'place top'])
@@ -29,9 +30,11 @@ export function helperEnv(env) {
   return out
 }
 
-export function orcaPath(env, runnable = canRun) {
+export function orcaPath(env, runnable = canRun, home = homedir()) {
   const named = env.ORCA_CLI_COMMAND
-  return typeof named === 'string' && named.startsWith('/') && runnable(named) ? named : DEFAULT_ORCA
+  if (typeof named === 'string' && named.startsWith('/') && runnable(named)) return named
+  const own = join(home, DEFAULT_ORCA)
+  return !runnable(DEFAULT_ORCA) && runnable(own) ? own : DEFAULT_ORCA
 }
 
 export function canRun(path) {

@@ -26,20 +26,22 @@ final class OrcaRunner: OrcaRunning, @unchecked Sendable {
     private let environment: [String]
     private let queue = DispatchQueue(label: "bot-dock.orca", qos: .userInitiated, attributes: .concurrent)
     private let timeoutScale: Double
+    private let onlyReads: Bool
 
-    init(path: String = OrcaRunner.defaultPath, inherited: [String: String] = ProcessInfo.processInfo.environment, timeoutScale: Double = 1) {
+    init(path: String = OrcaRunner.defaultPath, inherited: [String: String] = ProcessInfo.processInfo.environment, timeoutScale: Double = 1, onlyReads: Bool = false) {
+        self.onlyReads = onlyReads
         self.path = path
         self.timeoutScale = timeoutScale
         var env = ["PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
         for key in ["HOME", "USER", "LOGNAME", "TMPDIR", "LANG", "ORCA_USER_DATA_PATH"] {
             if let value = inherited[key] { env[key] = value }
         }
-        for (key, value) in inherited where key.hasPrefix("FAKE_ORCA_") { env[key] = value }
         environment = env.map { "\($0.key)=\($0.value)" }
     }
 
     func run(_ command: OrcaCommand) async -> CallResult {
-        guard Commands.isAllowed(command.args) else { return .failure(CallFailure(code: "refused")) }
+        guard Commands.isAllowed(command) else { return .failure(CallFailure(code: "refused")) }
+        guard !onlyReads || Commands.onlyReads(command.args) else { return .failure(CallFailure(code: "only_reads")) }
         return await withCheckedContinuation { done in
             queue.async { done.resume(returning: self.call(command)) }
         }

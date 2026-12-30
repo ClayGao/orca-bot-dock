@@ -64,6 +64,12 @@ func shapeTests() async {
                         dock.present(count / 2); watch(wait, "interrupted opening")
                         dock.close(); watch(wait, "interrupted closing")
                     }
+                    if spot == 0.5 {
+                        dock.present(count - 1); watch(0.3, "open")
+                        dock.toggleSize(); watch(0.5, "larger")
+                        dock.toggleSize(); watch(0.15, "smaller")
+                        dock.close(); watch(0.5, "close while shrinking")
+                    }
                     dock.present(0); watch(0.2, "open")
                     dock.present(count - 1); watch(0.2, "switch")
                     dock.present(0); watch(0.5, "switch back")

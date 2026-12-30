@@ -11,7 +11,7 @@ final class Cursor {
 @MainActor
 struct Showcase {
     static let desk = Desk(size: CGSize(width: 960, height: 600), notch: nil)
-    static let stills = ["chat", "ask", "left", "top", "paired", "options"]
+    static let stills = ["chat", "ask", "busy", "files", "left", "top", "paired", "options"]
     static let films = ["hero", "drag"]
 
     let dock: Dock
@@ -25,9 +25,21 @@ struct Showcase {
         case "top": .top
         default: .right
         }
-        let open: Int? = ["chat": 0, "ask": 1, "left": 0, "top": 2, "paired": 3, "options": 2][name]
+        let open: Int? = ["chat": 0, "ask": 1, "busy": 0, "files": 2, "left": 0, "top": 2, "paired": 3, "options": 2][name]
         guard open != nil || films.contains(name) else { return nil }
         if name == "chat" { store.drafts[store.bots[0].id] = "Great, merge it once the last one passes." }
+        if name == "busy" {
+            let chat = store.bots[0].chat!
+            store.letters = [Outgoing(id: UUID(), chat: chat, text: "And post the new time in the team notes.", delivery: .sent(queued: true))]
+            store.drafts[store.bots[0].id] = "Wait, keep the old key for one more day."
+        }
+        if name == "files" {
+            store.drafts[store.bots[2].id] = "Use this picture at the top."
+            store.files[store.bots[2].id] = [
+                Enclosure(path: "/Users/me/orca-paste.png", pasted: true, image: Fixtures.picture()),
+                Enclosure(path: "/Users/me/Documents/release plan.pdf")
+            ]
+        }
         let dock = Dock(store: store, placement: place, surroundings: Surroundings(screen: desk.size))
         if let open { dock.present(open, sheet: name == "options" ? .options : nil) }
         dock.finish()
@@ -49,9 +61,30 @@ struct Showcase {
             store.bots.append(bot)
             store.readings[bot.chat!] = Reading(talk: talk)
         }
-        store.bots[1].asks = [Ask(text: "Remove `legacy_totals` too, or keep it until the next release?", more: 0, chat: store.bots[1].chat, item: true)]
+        store.inquiries[question.key] = Inquiry(question: question)
+        store.bots[1].asks = [Ask(text: question.decisions[0].prompt, more: 0, chat: store.bots[1].chat, key: question.key, number: question.number, title: question.title)]
         store.bots[2].image = Fixtures.picture()
         return store
+    }
+
+    private static let question: Question = {
+        var question = Question(key: AskKey(uid: Fixtures.id(900), event: "e8", on: nil), number: 27, title: "Old feature flags", chat: ChatRef(Fixtures.id(110)))
+        question.background = "The **billing page** still reads `legacy_totals`."
+        question.decisions = [Decision(prompt: "What should I do with the last flag?", options: [
+            Choice(label: "Keep it until the next release", detail: "Nothing changes. I will remind you."),
+            Choice(label: "Remove it now", detail: "I change the billing page first, then remove it.")
+        ], recommended: 0)]
+        return question
+    }()
+
+    private func answer(_ state: ReplyState?) {
+        let store = dock.store
+        let key = Self.question.key
+        guard store.replies[key]?.state != state else { return }
+        store.replies[key] = state.map { Reply(question: Self.question, picks: [Pick(options: [0])], state: $0) }
+        store.picks[key] = state == nil ? nil : [Pick(options: [0])]
+        store.bots[1].sending = store.replies[key]?.going ?? false
+        store.bots[1].asks[0].done = state == .sent(queued: false)
     }
 
     static let reply = "Will do. Two of the three checks have passed, and the last one needs about a minute."
@@ -125,10 +158,11 @@ struct Showcase {
 
     private func marks(_ name: String) -> [Mark] {
         let rest = CGPoint(x: 560, y: 470)
+        let option = CGPoint(x: 690, y: 328)
         if name == "hero" {
             return [
                 Mark(at: 0.5, point: rest), Mark(at: 1.2, point: tile(0)), Mark(at: 4.3, point: tile(0)), Mark(at: 4.6, point: tile(1)),
-                Mark(at: 7.2, point: tile(1)), Mark(at: 7.9, point: CGPoint(x: 400, y: 500)), Mark(at: 8.3, point: CGPoint(x: 400, y: 500)), Mark(at: 8.9, point: rest)
+                Mark(at: 6.2, point: tile(1)), Mark(at: 6.9, point: option), Mark(at: 11.4, point: option), Mark(at: 12.1, point: CGPoint(x: 400, y: 500)), Mark(at: 12.4, point: CGPoint(x: 400, y: 500)), Mark(at: 13.0, point: rest)
             ]
         }
         let layout = dock.stage.layout
@@ -173,7 +207,8 @@ struct Showcase {
             dock.wake()
             if name == "hero", t > 2.1 {
                 let shown = min(Self.reply.count, Int((t - 2.1) / 0.45 + 1) * 24)
-                say(t > 7.8 ? 0 : shown)
+                say(t > 12 ? 0 : shown)
+                answer(t < 7.3 ? nil : t < 8.3 ? .holding(3) : t < 9.3 ? .holding(2) : t < 10.3 ? .holding(1) : t < 10.6 ? .sending : t < 12.9 ? .sent(queued: false) : nil)
             }
             if n > 0 { dock.step(1 / fps) }
             camera.settle(2)

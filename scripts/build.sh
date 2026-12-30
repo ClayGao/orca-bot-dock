@@ -28,12 +28,14 @@ if [ "${FAST:-}" = 1 ]; then
   echo "$out"
   exit
 fi
-work="$(mktemp -d "$(dirname "$out")/.work.XXXXXX")"
-trap 'rm -rf "$work"' EXIT
+work="$(mktemp -d)"
+fresh="$out.new.$$"
+trap 'rm -rf "$work"; rm -f "$fresh"' EXIT
 swiftc -O -wmo -swift-version 5 -target "$(uname -m)-apple-macosx14.0" -module-name BotDock \
   -module-cache-path "$work/cache" \
   "$root"/native/Core/*.swift "$root"/native/App/*.swift -o "$work/bot-dock"
 strip -x "$work/bot-dock"
 codesign --force --sign - "$work/bot-dock" 2>/dev/null
-mv -f "$work/bot-dock" "$out"
+cp "$work/bot-dock" "$fresh"
+mv -f "$fresh" "$out"
 echo "$out"

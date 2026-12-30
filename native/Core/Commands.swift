@@ -3,15 +3,17 @@ import Foundation
 struct OrcaCommand: Equatable {
     let args: [String]
     let timeout: Double
+    let agent: String?
 
-    fileprivate init(_ args: [String], timeout: Double = Tuning.readTimeout) {
+    fileprivate init(_ args: [String], timeout: Double = Tuning.readTimeout, agent: String? = nil) {
         self.args = args
         self.timeout = timeout
+        self.agent = agent
     }
 }
 
 enum Refusal: Error, Equatable {
-    case badName, badID, badText, badHost
+    case badName, badID, badText, badHost, badEvent
 }
 
 enum Commands {
@@ -19,6 +21,7 @@ enum Commands {
 
     private static let uuidShape = "[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}"
     private static let nameShape = "[^\\p{C}\\p{Zl}\\p{Zp}\\-][^\\p{C}\\p{Zl}\\p{Zp}]{0,99}"
+    private static let eventShape = "e[0-9]{1,12}"
     private static let keyShape = "[A-Za-z0-9][A-Za-z0-9-]{0,63}\\.[a-z0-9-]{1,64}"
 
     static func fits(_ value: String, _ shape: String) -> Bool {
@@ -32,9 +35,20 @@ enum Commands {
     }
 
     static func isChat(_ chat: ChatRef) -> Bool { isID(chat.id) && chat.host.map(isHost) != false }
+    static func isEvent(_ value: String) -> Bool { fits(value, eventShape) }
     static func isPluginKey(_ value: String) -> Bool { fits(value, keyShape) }
 
-    static func isSendable(_ text: String) -> Bool {
+    static func isCompact(_ text: String) -> Bool { text.lowercased() == "/compact" }
+
+    private static let compacting: Set<String> = [
+        "antigravity", "claude", "codebuddy", "codex", "copilot", "devin", "droid", "goose", "grok", "hermes", "kilo", "kimi", "mimo-code", "minimax-code",
+        "muse", "omp", "opencode", "opencode2", "pi", "qwen-code", "zcode"
+    ]
+
+    static func canCompact(_ agent: String?) -> Bool { agent.map(compacting.contains) ?? false }
+
+    static func isSendable(_ text: String, to agent: String? = nil) -> Bool {
+        if isCompact(text) { return canCompact(agent) }
         guard !text.isEmpty, text.utf16.count <= maxText else { return false }
         guard text == text.trimmingCharacters(in: .whitespacesAndNewlines), !text.hasPrefix("/") else { return false }
         return !text.unicodeScalars.contains(where: isHidden)
@@ -70,8 +84,19 @@ enum Commands {
         OrcaCommand(["bot", "item", "list", "--bot", try name(bot), "--limit", "100"] + (try ending(host)))
     }
 
+    static func item(_ uid: String, after event: String? = nil, on host: String? = nil) throws -> OrcaCommand {
+        guard isID(uid) else { throw Refusal.badID }
+        guard event.map(isEvent) != false else { throw Refusal.badEvent }
+        return OrcaCommand(["bot", "item", "show", uid] + (event.map { ["--after", $0] } ?? []) + (try ending(host)))
+    }
+
+    static func item(number: Int, on host: String? = nil) throws -> OrcaCommand {
+        guard (1...9_999_999_999).contains(number) else { throw Refusal.badID }
+        return OrcaCommand(["bot", "item", "show", String(number)] + (try ending(host)))
+    }
+
     static func read(chat: ChatRef) throws -> OrcaCommand {
-        OrcaCommand(["agent", "read", try session(chat.id), "--limit", "60"] + (try ending(chat.host)))
+        OrcaCommand(["agent", "read", try session(chat.id), "--limit", "100"] + (try ending(chat.host)))
     }
 
     static func open(chat: ChatRef, bot: String) throws -> OrcaCommand {
@@ -79,14 +104,14 @@ enum Commands {
         return OrcaCommand(["bot", "chats", "open", try session(chat.id), "--bot", try name(bot), "--focus", "--json"])
     }
 
-    static func send(chat: ChatRef, text: String, retry: String? = nil) throws -> OrcaCommand {
-        guard isSendable(text) else { throw Refusal.badText }
-        var args = ["agent", "send", "--id", try session(chat.id), "--text=\(text)"]
+    static func send(chat: ChatRef, text: String, retry: String? = nil, now: Bool = false, agent: String? = nil) throws -> OrcaCommand {
+        guard isSendable(text, to: now ? nil : agent) else { throw Refusal.badText }
+        var args = ["agent", "send", "--id", try session(chat.id), "--text=\(text)"] + (now ? ["--now"] : [])
         if let retry {
             guard isID(retry) else { throw Refusal.badID }
             args += ["--retry-request", retry]
         }
-        return OrcaCommand(args + (try ending(chat.host)), timeout: Tuning.sendTimeout)
+        return OrcaCommand(args + (try ending(chat.host)), timeout: Tuning.sendTimeout, agent: agent)
     }
 
     private static func ending(_ host: String?) throws -> [String] {
@@ -105,7 +130,14 @@ enum Commands {
         return "orca_session_id:\(value)"
     }
 
-    static func isAllowed(_ args: [String]) -> Bool {
+    static func onlyReads(_ args: [String]) -> Bool {
+        let reads = [["bot", "list"], ["agent", "list"], ["plugin", "list"], ["bot", "chats", "--bot"], ["bot", "item", "list"], ["bot", "item", "show"], ["agent", "read"]]
+        return reads.contains { args.starts(with: $0) }
+    }
+
+    static func isAllowed(_ command: OrcaCommand) -> Bool { isAllowed(command.args, agent: command.agent) }
+
+    static func isAllowed(_ args: [String], agent: String? = nil) -> Bool {
         let session = "orca_session_id:\(uuidShape)"
         let here: [[String]] = [
             ["bot", "list", "--json"],
@@ -116,14 +148,19 @@ enum Commands {
             ["agent", "list", "--json"],
             ["bot", "chats", "--bot", nameShape, "--json"],
             ["bot", "item", "list", "--bot", nameShape, "--limit", "100", "--json"],
-            ["agent", "read", session, "--limit", "60", "--json"],
-            ["agent", "send", "--id", session, "TEXT", "--json"],
-            ["agent", "send", "--id", session, "TEXT", "--retry-request", uuidShape, "--json"]
+            ["bot", "item", "show", uuidShape, "--json"],
+            ["bot", "item", "show", "[1-9][0-9]{0,9}", "--json"],
+            ["bot", "item", "show", uuidShape, "--after", eventShape, "--json"],
+            ["agent", "read", session, "--limit", "100", "--json"],
+            ["agent", "send", "--id", session, "TYPED", "--json"],
+            ["agent", "send", "--id", session, "TEXT", "--now", "--json"],
+            ["agent", "send", "--id", session, "TEXT", "--now", "--retry-request", uuidShape, "--json"],
+            ["agent", "send", "--id", session, "TYPED", "--retry-request", uuidShape, "--json"]
         ]
         func fit(_ args: [String], _ shapes: [[String]]) -> Bool {
             shapes.contains { shape in
                 shape.count == args.count && zip(shape, args).allSatisfy { part, arg in
-                    part == "TEXT" ? arg.hasPrefix("--text=") && isSendable(String(arg.dropFirst(7))) : fits(arg, part)
+                    part == "TEXT" || part == "TYPED" ? arg.hasPrefix("--text=") && isSendable(String(arg.dropFirst(7)), to: part == "TYPED" ? agent : nil) : fits(arg, part)
                 }
             }
         }

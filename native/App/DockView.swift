@@ -19,6 +19,7 @@ struct DockView: View {
                 }
             }
             rail(stage, frame, layout)
+            handle(frame, layout)
         }
         .frame(width: layout.window.width, height: layout.window.height, alignment: .topLeading)
         .environment(\.colorScheme, .dark)
@@ -49,6 +50,21 @@ struct DockView: View {
         .opacity(stage.gripSeen * smoothstep(0.2, 0.9, frame.out))
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    @ViewBuilder
+    private func handle(_ frame: DockFrame, _ layout: DockLayout) -> some View {
+        if let edge = dock.edge, dock.stage.open != nil {
+            let far = edge.far && !edge.low && !edge.high
+            let (u, v) = (edge.low ? frame.boxLow + 5 : edge.high ? frame.boxHigh - 5 : frame.boxCenter, edge.far ? frame.boxDepth - 5 : (layout.trayDepth + frame.boxDepth) / 2)
+            let flat = layout.isTop == far
+            if edge.far != (edge.low || edge.high) {
+                Capsule().fill(Color.white.opacity(dock.pulling == nil ? 0.28 : 0.5)).frame(width: flat ? 40 : 4, height: flat ? 4 : 40).position(layout.toWindow(u, v)).allowsHitTesting(false)
+            } else {
+                Circle().fill(Color.white.opacity(dock.pulling == nil ? 0.28 : 0.5)).frame(width: 7, height: 7)
+                    .position(layout.toWindow(edge.low ? frame.boxLow + 12 : frame.boxHigh - 12, frame.boxDepth - 12)).allowsHitTesting(false)
+            }
+        }
     }
 
     private func rest(_ frame: DockFrame) -> DockFrame {
@@ -114,26 +130,26 @@ struct RailAvatar: View {
         AvatarTile(bot: bot, size: size)
             .saturation(dimmed ? 0 : 1)
             .opacity(dimmed ? 0.45 : 1)
-            .overlay(alignment: .bottomTrailing) { if let bot, !dimmed, bot.state != .waiting || compact { dot(bot.state) } }
-            .overlay(alignment: .bottom) { if let bot, !dimmed, bot.state == .waiting, !compact { badge } }
+            .overlay(alignment: .bottomTrailing) { if let bot, !dimmed, bot.sending ? compact : bot.state != .waiting || compact { dot(bot) } }
+            .overlay(alignment: .bottom) { if let bot, !dimmed, bot.sending || bot.state == .waiting, !compact { badge(bot.sending) } }
             .contentShape(Rectangle())
     }
 
-    private func dot(_ state: BotState) -> some View {
+    private func dot(_ bot: Bot) -> some View {
         let size = compact ? 7.0 : 9.0
-        return StateDot(state: state, size: size)
+        return Group { if bot.sending { Circle().fill(Look.sending).frame(width: size, height: size) } else { StateDot(state: bot.state, size: size) } }
             .padding(compact ? 1.5 : 2.5)
             .background(Circle().fill(Look.body))
             .offset(x: compact ? 3 : 4, y: compact ? 3 : 4)
     }
 
-    private var badge: some View {
-        Text(words.badge)
+    private func badge(_ sending: Bool) -> some View {
+        Text(sending ? words.sendingBadge : words.badge)
             .font(.system(size: 9.5, weight: .bold))
             .foregroundStyle(.black.opacity(0.85))
             .padding(.horizontal, 5)
             .frame(height: 14)
-            .background(Capsule().fill(Look.waiting))
+            .background(Capsule().fill(sending ? Look.sending : Look.waiting))
             .padding(2)
             .background(Capsule().fill(Look.body))
             .fixedSize()

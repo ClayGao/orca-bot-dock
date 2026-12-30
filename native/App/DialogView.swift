@@ -27,13 +27,19 @@ struct DialogView: View {
             Transcript(store: store, bot: bot) { dock.measured(.talk, $0, for: bot.id, chat: bot.chat) }
             VStack(spacing: 0) {
                 if let ask = store.ask(for: bot) {
-                    AskCard(words: words, ask: ask, host: bot.host?.name) { store.openInOrca(bot.id) }.padding(.horizontal, 14).padding(.top, 8)
+                    AskCard(dock: dock, store: store, bot: bot, ask: ask).padding(.horizontal, 14).padding(.top, 8)
                 }
             }
             .measured { dock.measured(.ask, $0, for: bot.id) }
             ComposerRow(dock: dock, store: store, bot: bot).measured { dock.measured(.composer, $0, for: bot.id) }
         }
         .overlay(alignment: .top) { SheetHost(dock: dock, store: store, bot: bot).padding(.top, 58) }
+        .environment(\.onThisMac, bot.host == nil)
+        .environment(\.dockWords, words)
+        .environment(\.openURL, OpenURLAction { url in
+            if dock.follow(url, from: bot) { return .handled }
+            return Markdown.isWeb(url) ? .systemAction : .discarded
+        })
     }
 }
 
@@ -66,9 +72,11 @@ struct Notice: View {
 struct HeaderButtons: View {
     let dock: Dock
     var options: Bool
+    var sizes = false
 
     var body: some View {
         HStack(spacing: 2) {
+            if sizes { icon(dock.isLarge ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", dock.isLarge ? dock.words.smaller : dock.words.larger) { dock.toggleSize() } }
             if options { icon("ellipsis", dock.words.options) { dock.show(.options) } }
             icon("xmark", dock.words.close) { dock.close() }
         }
@@ -76,7 +84,7 @@ struct HeaderButtons: View {
 
     private func icon(_ name: String, _ label: String, _ act: @escaping () -> Void) -> some View {
         Button(action: act) {
-            Image(systemName: name).font(.system(size: 12, weight: name == "xmark" ? .semibold : .regular)).foregroundStyle(Look.soft).frame(width: 28, height: 28)
+            Image(systemName: name).font(.system(size: name.hasPrefix("arrow") ? 10.5 : 12, weight: name == "xmark" ? .semibold : .regular)).foregroundStyle(Look.soft).frame(width: 28, height: 28)
         }
         .buttonStyle(QuietButton(padding: EdgeInsets(), radius: 14, filled: false))
         .accessibilityLabel(label)
@@ -112,7 +120,7 @@ struct DialogHeader: View {
                 .accessibilityLabel(store.words.chats)
             }
             Spacer(minLength: 8)
-            HeaderButtons(dock: dock, options: true).padding(.top, 1)
+            HeaderButtons(dock: dock, options: true, sizes: true).padding(.top, 1)
         }
         .padding(.leading, 20)
         .padding(.trailing, 12)
@@ -164,16 +172,30 @@ struct Transcript: View {
     private func scroll(_ talk: Talk, _ letters: [Outgoing], stale: String?) -> some View {
         ScrollView(.vertical) {
             VStack(alignment: .leading, spacing: 0) {
-                ForEach(Array(talk.lines.enumerated()), id: \.offset) { at, line in
-                    LineView(line: line).equatable().padding(.top, at == 0 ? 0 : space(talk.lines[at - 1], line))
+                let from = store.start(of: talk, in: bot.chat)
+                if from > 0 {
+                    earlier(Button(words.earlier) { store.showEarlier(in: bot.chat) }.buttonStyle(QuietButton()).foregroundStyle(Look.soft))
+                } else if talk.cut {
+                    earlier(Text(words.earlierInOrca).foregroundStyle(Look.faint))
                 }
-                if talk.working, !talk.speaking {
+                ForEach(Array(talk.lines.enumerated().dropFirst(from)), id: \.offset) { at, line in
+                    if at < talk.lines.count - 1 || talk.doing == nil {
+                        LineView(line: line, words: words).equatable().padding(.top, at == from ? 0 : space(talk.lines[at - 1], line))
+                    }
+                }
+                if let use = talk.doing {
+                    HStack(spacing: 6) {
+                        Image(systemName: "wrench.and.screwdriver").font(.system(size: 10))
+                        Text(words.using(use)).lineLimit(1).truncationMode(.middle)
+                    }
+                    .font(.system(size: 12)).foregroundStyle(Look.soft).padding(.top, 14)
+                } else if talk.working, !talk.speaking {
                     Text(words.replying).font(.system(size: 12)).foregroundStyle(Look.faint).padding(.top, 16)
                 }
-                ForEach(letters) { LetterView(store: store, letter: $0).padding(.top, 16) }
                 if talk.speaking {
                     Text(words.replying).font(.system(size: 11)).foregroundStyle(Look.faint).padding(.top, 8)
                 }
+                ForEach(letters) { LetterView(store: store, letter: $0).padding(.top, 16) }
                 if let stale { Text(stale).font(.system(size: 11)).foregroundStyle(Look.faint).padding(.top, 14) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -194,9 +216,15 @@ struct Transcript: View {
         }
     }
 
+    private func earlier(_ what: some View) -> some View {
+        what.font(.system(size: 11.5)).frame(maxWidth: .infinity).padding(.bottom, 16)
+    }
+
     private func space(_ above: Line, _ below: Line) -> Double {
         switch (above, below) {
         case (.bot, .bot): 12
+        case (.tools, .bot), (.bot, .tools): 9
+        case (.tools, _), (_, .tools): 12
         case (.mail, .mail), (.mine, .mine): 6
         default: 18
         }
@@ -205,15 +233,22 @@ struct Transcript: View {
 
 struct LineView: View, Equatable {
     let line: Line
+    let words: Words
 
     var body: some View {
         switch line {
-        case .mine(let text): Bubble(text: text)
+        case .mine(let text): Bubble(text: text, words: words)
         case .bot(let text): Prose(source: text).equatable().padding(.trailing, 12)
         case .mail(let subject):
             HStack(spacing: 6) {
                 Image(systemName: "envelope").font(.system(size: 10))
                 Text(subject).lineLimit(1).truncationMode(.tail)
+            }
+            .font(.system(size: 11.5)).foregroundStyle(Look.faint)
+        case .tools(let uses):
+            HStack(spacing: 6) {
+                Image(systemName: "wrench.and.screwdriver").font(.system(size: 9.5))
+                Text(words.used(uses)).lineLimit(1).truncationMode(.tail)
             }
             .font(.system(size: 11.5)).foregroundStyle(Look.faint)
         case .problem(let text):
@@ -228,18 +263,36 @@ struct LineView: View, Equatable {
 
 struct Bubble: View {
     let text: String
+    let words: Words
 
     var body: some View {
+        let parts = Attach.split(text)
         HStack(spacing: 0) {
             Spacer(minLength: 56)
-            Text(text)
-                .font(Look.bodyFont)
-                .lineSpacing(Look.lineSpacing)
-                .foregroundStyle(Look.text)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 13)
-                .padding(.vertical, 8)
-                .background(RoundedRectangle(cornerRadius: 17, style: .continuous).fill(Look.bubble))
+            VStack(alignment: .trailing, spacing: 5) {
+                if !parts.text.isEmpty {
+                    Text(parts.text)
+                        .font(Look.bodyFont)
+                        .lineSpacing(Look.lineSpacing)
+                        .foregroundStyle(Look.text)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 8)
+                        .background(RoundedRectangle(cornerRadius: 17, style: .continuous).fill(Look.bubble))
+                }
+                ForEach(Array(parts.paths.enumerated()), id: \.offset) { _, path in
+                    HStack(spacing: 6) {
+                        Image(systemName: Attach.isPasted(path) ? "photo" : "doc").font(.system(size: 10.5))
+                        Text(Attach.isPasted(path) ? words.pastedPicture : Attach.name(path)).lineLimit(1).truncationMode(.middle)
+                    }
+                    .font(.system(size: 12))
+                    .foregroundStyle(Look.soft)
+                    .padding(.horizontal, 10)
+                    .padding(.vertical, 5)
+                    .background(RoundedRectangle(cornerRadius: 11, style: .continuous).fill(Look.raised))
+                    .help(path)
+                }
+            }
         }
     }
 }
@@ -252,8 +305,9 @@ struct LetterView: View {
 
     var body: some View {
         VStack(alignment: .trailing, spacing: 5) {
-            Bubble(text: letter.text).opacity(letter.delivery == .sending ? 0.6 : 1)
+            Bubble(text: letter.text, words: words).opacity(letter.delivery == .sending ? 0.6 : 1)
             HStack(spacing: 8) {
+                if letter.delivery == .sent(queued: true), !letter.now { Image(systemName: "clock").font(.system(size: 10)).foregroundStyle(Look.faint) }
                 Text(note).foregroundStyle(Look.faint)
                 if canRetry { act(words.tryAgain) { store.outbox.retry(letter.id) } }
                 if canDrop { act(words.remove) { store.outbox.drop(letter.id) } }
@@ -284,36 +338,11 @@ struct LetterView: View {
     private var note: String {
         switch letter.delivery {
         case .sending: words.sending
+        case .sent where letter.now: words.steered
         case .sent(let queued): queued ? words.queued : words.sent
-        case .failed(let code): code == "asking" ? words.answerFirst : words.notSent
+        case .failed(let code): code == "asking" ? words.answerFirst : code == "refused" && Commands.isCompact(letter.text) ? words.compactInOrca : words.notSent
         case .unsure: words.unsure
         }
-    }
-}
-
-struct AskCard: View {
-    let words: Words
-    let ask: Ask
-    let host: String?
-    let open: () -> Void
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                StateDot(state: .waiting, size: 7)
-                Text(words.needsYou).font(.system(size: 12, weight: .semibold)).foregroundStyle(Look.waiting)
-                if ask.more > 0 { Text(words.more(ask.more)).font(.system(size: 11)).foregroundStyle(Look.faint) }
-            }
-            Text(Markdown.inline(ask.text)).font(Look.bodyFont).lineSpacing(4).foregroundStyle(Look.text).lineLimit(4).fixedSize(horizontal: false, vertical: true)
-            if let host {
-                Text(words.answer(on: host)).font(.system(size: 12)).foregroundStyle(Look.soft)
-            } else {
-                Button(words.openInOrca, action: open).buttonStyle(QuietButton()).font(.system(size: 12, weight: .medium)).foregroundStyle(Look.text).padding(.top, 2)
-            }
-        }
-        .padding(14)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 18, style: .continuous).fill(Look.raised))
     }
 }
 
@@ -327,47 +356,117 @@ struct ComposerRow: View {
         Binding(get: { store.drafts[bot.id] ?? "" }, set: { store.drafts[bot.id] = $0 })
     }
 
-    private var ready: Bool {
-        bot.chat != nil && !bot.away && Commands.isSendable(Commands.tidy(draft.wrappedValue)) && !(bot.chat.map(isSending) ?? false)
-    }
-
-    private func isSending(_ chat: ChatRef) -> Bool { store.letters.contains { $0.chat == chat && $0.delivery == .sending } }
+    private var ready: Bool { store.canSend(from: bot.id) }
+    private var words: Words { store.words }
+    private var files: [Enclosure] { store.files[bot.id] ?? [] }
+    private var steers: Bool { store.isBusy(bot.id) && store.canSend(from: bot.id, now: true) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            if let problem = store.problem(with: draft.wrappedValue) {
-                Text(problem).font(.system(size: 11)).foregroundStyle(Look.soft).padding(.horizontal, 6)
-            }
-            HStack(alignment: .bottom, spacing: 8) {
-                Composer(text: draft, height: $height, label: store.words.message(bot.name), onSend: send, onEscape: { dock.close() }, onFocus: { dock.compose($0) })
-                    .frame(height: height)
-                    .overlay(alignment: .topLeading) {
-                        if draft.wrappedValue.isEmpty {
-                            Text(store.words.message(bot.name)).font(Look.bodyFont).foregroundStyle(Look.faint).lineLimit(1).truncationMode(.tail).padding(.top, 2).allowsHitTesting(false)
+            if let problem = dock.offered && bot.host != nil ? words.farFiles(bot.host!.name) : store.problem(for: bot.id) ?? store.snags[bot.id] {
+                Text(problem).font(.system(size: 11)).foregroundStyle(Look.soft).fixedSize(horizontal: false, vertical: true).padding(.horizontal, 6)
+            } else if steers {
+                HStack(spacing: 6) {
+                    Text(words.willQueue).foregroundStyle(Look.faint)
+                    Spacer(minLength: 0)
+                    Button(action: steer) {
+                        HStack(spacing: 5) {
+                            Text(words.steer)
+                            Text("⌘↩").foregroundStyle(Look.faint)
                         }
                     }
-                    .padding(.vertical, 4)
-                Button(action: send) {
-                    Image(systemName: "arrow.up").font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(ready ? Color.white : Look.faint)
-                        .frame(width: 28, height: 28)
-                        .background(Circle().fill(ready ? Look.send : Color.white.opacity(0.08)))
+                    .buttonStyle(QuietButton(padding: EdgeInsets(top: 3, leading: 9, bottom: 3, trailing: 9), radius: 9))
+                    .foregroundStyle(Look.text)
                 }
-                .buttonStyle(.plain)
-                .disabled(!ready)
-                .accessibilityLabel(store.words.send)
+                .font(.system(size: 11))
+                .padding(.leading, 6)
+            }
+            VStack(alignment: .leading, spacing: 4) {
+                if !files.isEmpty || store.saving[bot.id, default: 0] > 0 { enclosures }
+                HStack(alignment: .bottom, spacing: 8) {
+                    Composer(text: draft, height: $height, label: words.message(bot.name), onSend: send, onEscape: { dock.close() }, onFocus: { dock.compose($0) }, onSteer: steer, onPaste: paste)
+                        .frame(height: height)
+                        .overlay(alignment: .topLeading) {
+                            if draft.wrappedValue.isEmpty {
+                                Text(words.message(bot.name)).font(Look.bodyFont).foregroundStyle(Look.faint).lineLimit(1).truncationMode(.tail).padding(.top, 2).allowsHitTesting(false)
+                            }
+                        }
+                        .padding(.vertical, 4)
+                    Button(action: send) {
+                        Image(systemName: "arrow.up").font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(ready ? Color.white : Look.faint)
+                            .frame(width: 28, height: 28)
+                            .background(Circle().fill(ready ? Look.send : Color.white.opacity(0.08)))
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!ready)
+                    .accessibilityLabel(words.send)
+                }
             }
             .padding(.leading, 15)
             .padding(.trailing, 6)
             .padding(.vertical, 6)
             .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Look.raised))
+            .overlay {
+                if dock.offered, bot.host == nil {
+                    RoundedRectangle(cornerRadius: 20, style: .continuous).fill(Look.raised)
+                        .overlay { RoundedRectangle(cornerRadius: 18, style: .continuous).stroke(Look.send, lineWidth: 1.5).padding(1) }
+                        .background(RoundedRectangle(cornerRadius: 20, style: .continuous).fill(.black))
+                        .overlay { Label(words.dropHere, systemImage: "paperclip").font(.system(size: 12, weight: .medium)).foregroundStyle(Look.text) }
+                        .allowsHitTesting(false)
+                }
+            }
         }
         .padding(.horizontal, 14)
         .padding(.top, 10)
         .padding(.bottom, 14)
     }
 
-    private func send() {
-        if ready { store.send(from: bot.id) }
+    private var enclosures: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                ForEach(files) { file in
+                    HStack(spacing: 6) {
+                        if let image = file.image {
+                            Image(nsImage: image).resizable().aspectRatio(contentMode: .fill).frame(width: 20, height: 20).clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
+                        } else {
+                            Image(systemName: file.folder ? "folder" : "doc").font(.system(size: 11)).foregroundStyle(Look.soft)
+                        }
+                        Text(file.pasted ? words.pastedPicture : Attach.name(file.path)).lineLimit(1).truncationMode(.middle).frame(maxWidth: 150)
+                        Button { store.detach(file, from: bot.id) } label: {
+                            Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(Look.soft).frame(width: 18, height: 18).contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(words.remove)
+                    }
+                    .fixedSize()
+                    .padding(.leading, 7)
+                    .padding(.trailing, 3)
+                    .frame(height: 28)
+                    .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Color.white.opacity(0.09)))
+                    .help(file.pasted ? words.pastedPicture : file.path)
+                }
+                if store.saving[bot.id, default: 0] > 0 { Text(words.savingPicture).foregroundStyle(Look.faint) }
+            }
+            .font(.system(size: 11.5))
+            .foregroundStyle(Look.text)
+        }
+        .scrollIndicators(.never)
+        .frame(height: 28)
+        .padding(.leading, -7)
+        .padding(.top, 3)
+    }
+
+    private func send() { store.send(from: bot.id) }
+
+    private func steer() { store.send(from: bot.id, now: steers) }
+
+    private func paste(_ load: Pasted) -> Bool {
+        switch load {
+        case .files(let urls): store.attach(urls, to: bot.id)
+        case .image(let data): store.paste(data, to: bot.id)
+        case .other: return false
+        }
+        return true
     }
 }

@@ -124,6 +124,83 @@ enum Fixtures {
         ])
     }
 
+    static func reading(_ words: Words) -> Talk {
+        let zh = words.chinese
+        let picture = NSTemporaryDirectory() + "bot-dock-sample.png"
+        if let data = self.picture().tiffRepresentation.flatMap(NSBitmapImageRep.init)?.representation(using: .png, properties: [:]) { try? data.write(to: URL(fileURLWithPath: picture)) }
+        return Talk(lines: [
+            .mine(zh ? "把播種的步驟整理給我。" : "Write down the sowing steps for me."),
+            .tools([ToolUse(name: "Read", count: 3), ToolUse(name: "Bash", count: 12)]),
+            .bot(zh ? """
+            ## 播種步驟
+
+            1. **量深度**
+                - 櫻桃蘿蔔 1 公分
+                - 香菜 0.5 公分
+            2. 跑一次澆水表：
+
+               ```sh
+               water --every 2d --amount 200ml \\
+                 --from saturday
+               ```
+
+               第一週只要噴霧。
+            3. 貼上標籤
+
+            - [x] 土準備好了
+            - [ ] 種子還沒到
+
+            | 種類 | 深度 | 間距 | 幾天發芽 | 備註 |
+            |---|---|---|---|---|
+            | 蘿蔔 | 1 cm | 5 cm | 4 | `直播` |
+            | 香菜 | 0.5 cm | 3 cm | 10 | 先泡水一晚 |
+
+            > 發芽前**不要**曬太陽：
+            > - 用報紙蓋著
+            > - 早晚各看一次
+
+            細節在[陽台菜園](item:12)，天氣看 https://example.com/weather。
+
+            ::orca-visual{file="rain-7c1e.html" title="未來兩週的雨量"}
+
+            ![這是盆子的樣子](\(picture))
+            """ : """
+            ## Sowing steps
+
+            1. **Measure the depth**
+                - Radishes 1 cm
+                - Coriander 0.5 cm
+            2. Run the watering plan:
+
+               ```sh
+               water --every 2d --amount 200ml \\
+                 --from saturday
+               ```
+
+               Only mist in the first week.
+            3. Add labels
+
+            - [x] Soil is ready
+            - [ ] Seeds have not arrived
+
+            | Kind | Depth | Gap | Days to sprout | Note |
+            |---|---|---|---|---|
+            | Radish | 1 cm | 5 cm | 4 | `sow direct` |
+            | Coriander | 0.5 cm | 3 cm | 10 | soak overnight |
+
+            > Keep them **out of the sun** until they sprout:
+            > - cover with newspaper
+            > - look twice a day
+
+            Details are in [Balcony garden](item:12), the weather is at https://example.com/weather.
+
+            ::orca-visual{file="rain-7c1e.html" title="Rain in the next two weeks"}
+
+            ![What the pot looks like](\(picture))
+            """)
+        ])
+    }
+
     static func write(_ dock: Dock, _ slot: Int, _ letters: Int) {
         guard let chat = dock.store.bots[slot].chat, var talk = dock.store.readings[chat]?.talk else { return }
         let whole = dock.words.chinese ? String(repeating: "湯就用剩下的番茄，加兩片薑，煮滾之後放豆腐。", count: 9) : String(repeating: "Use the rest of the tomatoes, add ginger, then tofu. ", count: 9)
@@ -154,7 +231,123 @@ enum Fixtures {
         }
     }
 
-    static func ask(_ words: Words, chat: ChatRef?) -> Ask {
-        Ask(text: words.chinese ? "種子要買原生種還是改良種？原生種可以自己留種，改良種比較好照顧。" : "Heirloom or hybrid seeds? You can save heirloom seeds, hybrids are easier to care for.", more: 0, chat: chat, item: true)
+    static func question(_ words: Words, _ name: String, n: Int = 0) -> Question {
+        let zh = words.chinese
+        let seeds = Decision(
+            prompt: zh ? "種子要買哪一種？" : "Which seeds should I buy?",
+            options: [
+                Choice(label: zh ? "原生種" : "Heirloom", detail: zh ? "可以自己留種，長得慢一點。" : "You can save the seeds. They grow a little slower."),
+                Choice(label: zh ? "改良種" : "Hybrid", detail: zh ? "比較好照顧，每年要重買。" : "Easier to care for. You buy them again each year."),
+                Choice(label: zh ? "兩種各買一半" : "Half of each")
+            ],
+            recommended: 0
+        )
+        let herbs = Decision(prompt: zh ? "旁邊要一起種什麼？" : "What should grow next to them?", options: (zh ? ["香菜", "芝麻葉", "青蔥", "先空著"] : ["Coriander", "Rocket", "Spring onion", "Leave it empty"]).map { Choice(label: $0) }, multi: true)
+        let day = Decision(prompt: zh ? "哪一天播種？" : "Which day do I sow?", options: (zh ? ["週六早上", "週日早上"] : ["Saturday morning", "Sunday morning"]).map { Choice(label: $0) }, recommended: 1)
+        var question = Question(key: AskKey(uid: id(900 + n), event: "e\(60 + n)"), number: 12 + n, title: zh ? "陽台菜園" : "Balcony garden", chat: ChatRef(id(110)))
+        question.background = zh ? "這週白天 24 度，晚上 17 度，適合直接播種。盆子還剩**兩個**。" : "It is 24 degrees by day and 17 at night, good for sowing outside. **Two** pots are left."
+        question.decisions = [seeds]
+        switch name {
+        case "ask-draft":
+            question.title = zh ? "給鄰居的信" : "Letter to the neighbours"
+            question.background = zh ? """
+            這是要貼在公布欄的整份草稿，看過再決定。
+
+            ## 頂樓菜園開放認養
+
+            各位鄰居好：
+
+            頂樓的六個木箱整理好了，下個月開始可以認養。每一戶一箱，先登記先選位置。
+
+            | 箱子 | 日照 | 適合 |
+            |---|---|---|
+            | 1、2 | 整天 | 番茄、辣椒 |
+            | 3、4 | 上午 | 葉菜 |
+            | 5、6 | 下午 | 香草 |
+
+            **要一起遵守的事**
+
+            - 每週至少去看兩次
+            - 不用農藥
+            - 水管用完要收好
+              - 夏天早上七點前澆水
+            - 收成的時候拍一張照片貼在這裡
+
+            > 第一次種也沒關係，週日下午會有人教。
+
+            想認養的人在下面寫上門牌號碼和想要的箱子，月底前會排好。
+
+            謝謝大家。
+            """ : """
+            This is the whole draft for the notice board. Read it before you decide.
+
+            ## Adopt a box on the roof
+
+            Dear neighbours,
+
+            The six wooden boxes on the roof are ready. From next month each home can adopt one. First come, first served.
+
+            | Box | Sun | Good for |
+            |---|---|---|
+            | 1, 2 | All day | Tomatoes, chillies |
+            | 3, 4 | Morning | Leafy greens |
+            | 5, 6 | Afternoon | Herbs |
+
+            **What we all agree to**
+
+            - Visit at least twice a week
+            - No pesticides
+            - Roll up the hose after use
+              - In summer, water before seven
+            - Post a photo here when you harvest
+
+            > New to this? Someone will help on Sunday afternoon.
+
+            Write your door number and the box you want below. We settle it by the end of the month.
+
+            Thank you all.
+            """
+            question.decisions = [Decision(prompt: zh ? "這份要貼出去嗎？" : "Should I post this?", options: [
+                Choice(label: zh ? "貼，照這一版" : "Post it as it is"),
+                Choice(label: zh ? "先改短一點" : "Make it shorter first", detail: zh ? "拿掉表格，只留規則。" : "Drop the table and keep the rules."),
+                Choice(label: zh ? "不要貼" : "Don't post it")
+            ], recommended: 0)]
+        case "ask-three": question.decisions = [seeds, herbs, day]
+        case "ask-multi": question.decisions = [herbs]
+        case "ask-words":
+            question.decisions = []
+            question.background = zh ? "蘿蔔發芽了，可是有一半倒在土上。要我先補種，還是你想先看照片？" : "The radishes are up, but half of them lie flat. Should I sow again, or do you want to see a photo first?"
+        default: break
+        }
+        return question
+    }
+
+    static func ask(_ store: Store, _ at: Int, _ name: String = "", n: Int = 0) {
+        var question = question(store.words, name, n: n)
+        let bot = store.bots[at]
+        question.key = AskKey(uid: question.key.uid, event: question.key.event, on: bot.host?.on)
+        question.chat = bot.chat
+        store.inquiries[question.key] = Inquiry(question: question)
+        store.bots[at].asks.append(Ask(text: question.decisions.first?.prompt ?? question.background, more: max(0, question.decisions.count - 1), chat: bot.chat, key: question.key, number: question.number, title: question.title))
+        if name == "ask-three" || name == "ask-multi" {
+            let multi = question.decisions.firstIndex { $0.multi }!
+            var picks = question.decisions.map { _ in Pick() }
+            picks[multi].options = [0, 2]
+            if name == "ask-three" { picks[0].options = [0] }
+            store.picks[question.key] = picks
+            store.steps[question.key] = multi
+        }
+        if name == "ask-other" { store.picks[question.key] = [Pick(options: [], other: store.words.chinese ? "都先不要買，用去年留的" : "Neither. Use last year's seeds", typing: true)] }
+        if name == "ask-changed" { store.inquiries[question.key]?.fresh = true }
+        let states: [String: ReplyState] = [
+            "ask-holding": .holding(3), "ask-sending": .sending, "ask-sent": .sent(queued: false), "ask-unsure": .unsure(canRetry: true),
+            "ask-failed": .failed("runtime_unavailable"), "ask-late": .late, "ask-left": .holding(2)
+        ]
+        guard let state = states[name] else { return }
+        store.replies[question.key] = Reply(question: question, picks: [Pick(options: [0])], state: state)
+        store.picks[question.key] = [Pick(options: [0])]
+        store.shown[bot.id] = question.key
+        store.bots[at].sending = store.replies[question.key]!.going
+        if case .sent = state { store.bots[at].asks[store.bots[at].asks.count - 1].done = true }
     }
 }

@@ -2,21 +2,21 @@
   "manifestVersion": 2,
   "id": "bot-dock",
   "name": "Bot Dock",
-  "version": "0.1.0",
-  "description": "Your Orca bots on the edge of your Mac screen. Hover or click a bot to read its chat and write back from any app.",
+  "version": "0.2.0",
+  "description": "Your Orca bots on the edge of your Mac screen. Read a bot's chat, answer its questions and write back from any app.",
   "author": { "name": "ClayGao", "url": "https://github.com/ClayGao" },
   "license": "MIT",
   "repository": "https://github.com/ClayGao/orca-bot-dock",
   "icon": "media/icon.png",
   "cover": {
     "path": "media/cover.png",
-    "alt": "Sample data: a code editor, and four bot tiles on the right screen edge with one bot's chat open beside them and a message ready to send."
+    "alt": "Sample data: a code editor, and four bot tiles on the right screen edge with one bot's chat open beside them. It asks a question with two options and Other."
   },
   "screenshots": [
     {
-      "path": "media/screenshot-ask.png",
-      "alt": "Sample data: the dock on the right edge. A bot's chat shows a question that waits for you, with an Open in Orca button.",
-      "caption": "See which bot waits for you, and what it asks"
+      "path": "media/screenshot-busy.png",
+      "alt": "Sample data: the dock on the right edge. A busy bot's chat shows one message in line, and another one being written with a Say it now button.",
+      "caption": "Write to a busy bot: wait in line, or say it now"
     },
     {
       "path": "media/screenshot-top.png",

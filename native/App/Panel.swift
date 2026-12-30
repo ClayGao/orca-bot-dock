@@ -35,7 +35,42 @@ final class DockHost: NSHostingView<DockView> {
     var grab: () -> Void = {}
     var pull: () -> Void = {}
     var drop: () -> Void = {}
+    var carries: (Bool) -> Bool = { _ in false }
+    var lands: (Pasted) -> Bool = { _ in false }
     private var pulling = false
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        registerForDraggedTypes([])
+    }
+
+    override func registerForDraggedTypes(_ types: [NSPasteboard.PasteboardType]) {
+        super.registerForDraggedTypes(Array(Set(types + registeredDraggedTypes + Pasted.types)))
+    }
+
+    override func unregisterDraggedTypes() {
+        super.unregisterDraggedTypes()
+        registerForDraggedTypes([])
+    }
+
+    override func draggingEntered(_ drag: NSDraggingInfo) -> NSDragOperation { over(drag) }
+    override func draggingUpdated(_ drag: NSDraggingInfo) -> NSDragOperation { over(drag) }
+    override func draggingExited(_ drag: NSDraggingInfo?) { leaves() }
+    override func draggingEnded(_ drag: NSDraggingInfo) { leaves() }
+    override func prepareForDragOperation(_ drag: NSDraggingInfo) -> Bool { true }
+    override func concludeDragOperation(_ drag: NSDraggingInfo?) {}
+    override func performDragOperation(_ drag: NSDraggingInfo) -> Bool { lands(Pasted.read(drag.draggingPasteboard)) }
+
+    private func leaves() {
+        _ = carries(false)
+        moved()
+    }
+
+    private func over(_ drag: NSDraggingInfo) -> NSDragOperation {
+        moved()
+        let types = drag.draggingPasteboard.types ?? []
+        return carries(Pasted.types.contains(where: types.contains)) ? .copy : []
+    }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var safeAreaInsets: NSEdgeInsets { NSEdgeInsets() }
@@ -120,6 +155,7 @@ final class PanelController: NSObject {
     private var wake: DispatchSourceTimer?
     private var observers: [NSObjectProtocol] = []
     private var chosenDisplay: String?
+    private var pointed: Edges?
     private lazy var escape = EscapeKey { [weak self] in self?.dock.close() }
     var onFrame: ((CADisplayLink) -> Void)?
     var watchesPointer = true
@@ -134,9 +170,15 @@ final class PanelController: NSObject {
         host.moved = { [weak self] in self?.pointerMoved() }
         host.options = { [weak self] in self?.rightClick($0) }
         host.grips = { [weak self] in self?.grips($0) ?? false }
-        host.grab = { [weak self] in self.map { $0.dock.grab(at: $0.pointOnScreen()) } }
-        host.pull = { [weak self] in self.map { $0.dock.drag(to: $0.pointOnScreen()) } }
+        host.grab = { [weak self] in self?.grab() }
+        host.pull = { [weak self] in
+            guard let self else { return }
+            if self.dock.pulling != nil { self.dock.pull(to: self.pointOnScreen()) } else { self.dock.drag(to: self.pointOnScreen()) }
+        }
+        host.carries = { [weak self] in self?.dock.offer($0) ?? false }
+        host.lands = { [weak self] in self?.dock.receive($0) ?? false }
         host.drop = { [weak self] in
+            self?.dock.letGo()
             self?.dock.drop()
             self?.pointerMoved()
         }
@@ -211,14 +253,35 @@ final class PanelController: NSObject {
 
     private func grips(_ point: CGPoint) -> Bool {
         let (u, v) = dock.stage.layout.fromWindow(point)
-        return dock.drag == nil && dock.zone(u: u, v: v) == .grip
+        guard dock.drag == nil else { return false }
+        switch dock.zone(u: u, v: v) {
+        case .grip, .edge: return true
+        default: return false
+        }
+    }
+
+    private func grab() {
+        let (u, v) = dock.stage.layout.fromWindow(pointInWindow())
+        if case .edge(let edges) = dock.zone(u: u, v: v) { dock.grasp(edges) } else { dock.grab(at: pointOnScreen()) }
+    }
+
+    private func point(_ edges: Edges?) {
+        guard edges != pointed else { return }
+        pointed = edges
+        guard let edges else { return NSCursor.arrow.set() }
+        let side = dock.placement != .top
+        if edges.far, edges.low || edges.high { NSCursor.crosshair.set() } else if edges.far == side { NSCursor.resizeLeftRight.set() } else { NSCursor.resizeUpDown.set() }
     }
 
     private func pointerMoved() {
-        if dock.drag != nil, NSEvent.pressedMouseButtons & 1 == 0 { dock.drop() }
-        guard watchesPointer, dock.drag == nil else { return }
+        if dock.drag != nil || dock.pulling != nil, NSEvent.pressedMouseButtons & 1 == 0 {
+            dock.letGo()
+            dock.drop()
+        }
+        guard watchesPointer, dock.drag == nil, dock.pulling == nil else { return }
         let point = pointInWindow()
         dock.pointer(at: point)
+        self.point(dock.edge)
         updateReach(point)
     }
 

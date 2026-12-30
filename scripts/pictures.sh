@@ -31,12 +31,12 @@ film() {
 
 rsvg-convert -w 512 -h 512 "$root/media/icon.svg" -o "$work/icon.png"
 cp "$work/icon.png" "$root/media/icon.png"
-for name in chat ask left top paired options; do
+for name in chat ask busy files left top paired options; do
   still "$name" light "" &
   still "$name" dark --night &
 done
-page chat cover "" 1600:1000 &
-page ask screenshot-ask "" 2160:1350 &
+page ask cover "" 1600:1000 &
+page busy screenshot-busy "" 2160:1350 &
 page top screenshot-top --night 2160:1350 &
 wait
 film hero light "" 1.5 null &

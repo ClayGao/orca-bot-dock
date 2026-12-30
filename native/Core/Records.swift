@@ -5,6 +5,11 @@ enum BotState: Int, Comparable {
     static func < (a: BotState, b: BotState) -> Bool { a.rawValue < b.rawValue }
 }
 
+struct AgentRecord: Equatable {
+    var state = BotState.quiet
+    var agent: String?
+}
+
 struct BotRecord: Equatable {
     var raw: String
     var name: String
@@ -20,11 +25,19 @@ struct ChatRecord: Equatable, Identifiable {
     var at: Double
 }
 
+enum AskKind {
+    case item, question, approval
+}
+
 struct Ask: Equatable {
     var text: String
     var more: Int
     var chat: ChatRef?
-    var item: Bool
+    var kind = AskKind.item
+    var key: AskKey?
+    var number: Int?
+    var title = ""
+    var done = false
 }
 
 enum Line: Equatable {
@@ -32,12 +45,19 @@ enum Line: Equatable {
     case bot(String)
     case mail(String)
     case problem(String)
+    case tools([ToolUse])
 }
 
 struct Talk: Equatable {
     var lines: [Line] = []
     var working = false
     var ask: Ask?
+    var cut = false
+
+    var doing: ToolUse? {
+        guard working, case .tools(let uses)? = lines.last else { return nil }
+        return uses.last
+    }
 
     var speaking: Bool {
         guard working, case .bot? = lines.last else { return false }
@@ -46,7 +66,9 @@ struct Talk: Equatable {
 }
 
 enum Records {
-    private static func rows(_ value: Any?) -> [[String: Any]] { value as? [[String: Any]] ?? [] }
+    static func number(_ value: Any?) -> Int? { (value as? Int).flatMap { $0 >= 0 ? $0 : nil } }
+
+    static func rows(_ value: Any?) -> [[String: Any]] { value as? [[String: Any]] ?? [] }
 
     static func clean(_ value: Any?, max: Int) -> String {
         guard let text = value as? String else { return "" }
@@ -92,8 +114,12 @@ enum Records {
         .sorted { $0.home != $1.home ? $0.home : $0.at > $1.at }
     }
 
-    static func agents(_ result: [String: Any], on host: String?) -> [ChatRef: BotState] {
-        var states: [ChatRef: BotState] = [:]
+    static func closedChats(_ result: [String: Any], on host: String?) -> Set<ChatRef> {
+        Set(rows(result["chats"]).filter { $0["closed"] as? Bool == true }.compactMap { session($0["id"], on: host) })
+    }
+
+    static func agents(_ result: [String: Any], on host: String?) -> [ChatRef: AgentRecord] {
+        var found: [ChatRef: AgentRecord] = [:]
         for row in rows(result["agents"]) {
             guard let id = session(row["orcaSessionId"], on: host) else { continue }
             let state: BotState = switch row["state"] as? String ?? "" {
@@ -101,9 +127,11 @@ enum Records {
             case "waiting", "blocked": .waiting
             default: .quiet
             }
-            states[id] = max(state, states[id] ?? .quiet)
+            let agent = row["agent"] as? String
+            let before = found[id] ?? AgentRecord(state: state, agent: agent)
+            found[id] = AgentRecord(state: max(state, before.state), agent: before.agent == agent ? agent : nil)
         }
-        return states
+        return found
     }
 
     static func asks(_ result: [String: Any], on host: String?) -> [Ask] {
@@ -113,40 +141,12 @@ enum Records {
             let decisions = rows(question["decisions"]).map { clean($0["question"], max: 400) }.filter { !$0.isEmpty }
             let text = [decisions.first ?? "", clean(question["gist"], max: 400), clean(question["text"], max: 400), clean(row["title"], max: 200)].first { !$0.isEmpty }
             guard let text else { return nil }
-            return Ask(text: text, more: max(0, decisions.count - 1), chat: session((row["chat"] as? [String: Any])?["id"], on: host), item: true)
+            return Ask(text: text, more: max(0, decisions.count - 1), chat: session((row["chat"] as? [String: Any])?["id"], on: host), key: AskKey(row, on: host), number: number(row["number"]), title: oneLine(row["title"], max: 80))
         }
     }
 
     static func talk(_ result: [String: Any], mailLabel: String) -> Talk {
-        var talk = Talk()
-        talk.working = result["state"] as? String == "working"
-        for row in rows(result["entries"]) {
-            let text = clean(row["text"], max: 12000)
-            switch row["kind"] as? String {
-            case "message":
-                switch row["role"] as? String {
-                case "user":
-                    let split = splitMail(text)
-                    talk.lines += split.subjects.map { .mail($0.isEmpty ? mailLabel : $0) }
-                    if !split.rest.isEmpty { talk.lines.append(.mine(split.rest)) }
-                case "assistant":
-                    if !text.isEmpty, text != "NO_REPLY" { talk.lines.append(.bot(text)) }
-                default:
-                    break
-                }
-            case "question", "approval":
-                if row["pending"] as? Bool == true {
-                    talk.ask = Ask(text: text, more: 0, chat: nil, item: false)
-                } else if !text.isEmpty {
-                    talk.lines.append(.bot(text))
-                }
-            case "error":
-                if !text.isEmpty { talk.lines.append(.problem(text)) }
-            default:
-                break
-            }
-        }
-        return talk
+        talk(History(entries: entries(result), cut: result["limited"] as? Bool == true), working: result["state"] as? String == "working", mailLabel: mailLabel)
     }
 
     static func splitMail(_ text: String) -> (subjects: [String], rest: String) {

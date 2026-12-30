@@ -23,7 +23,7 @@ struct SheetHost: View {
 
     @ViewBuilder
     private var content: some View {
-        if dock.lastSheet == .chats, let bot { ChatList(dock: dock, store: store, bot: bot) } else { OptionList(dock: dock) }
+        if dock.lastSheet == .chats, let bot { ChatList(dock: dock, store: store, bot: bot) } else if dock.lastSheet == .item, let peek = store.peek { ItemCard(dock: dock, words: store.words, peek: peek) } else { OptionList(dock: dock) }
     }
 }
 
@@ -54,6 +54,46 @@ struct ChatList: View {
         } else {
             rows
         }
+    }
+}
+
+struct ItemCard: View {
+    let dock: Dock
+    let words: Words
+    let peek: Peek
+    @State private var height = 0.0
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .top, spacing: 8) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(verbatim: "#\(peek.number)" + (peek.info.map { " · " + words.status($0.status) } ?? "")).font(.system(size: 11.5)).foregroundStyle(Look.faint)
+                    if let info = peek.info { Text(info.title).font(.system(size: 14, weight: .semibold)).foregroundStyle(Look.text).fixedSize(horizontal: false, vertical: true) }
+                }
+                Spacer(minLength: 4)
+                Button { dock.show(nil) } label: { Image(systemName: "xmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(Look.soft).frame(width: 24, height: 24) }
+                    .buttonStyle(QuietButton(padding: EdgeInsets(), radius: 12, filled: false))
+                    .accessibilityLabel(words.close)
+            }
+            if let info = peek.info {
+                Window(height: min(height, max(120, dock.stage.layout.tallest - 190)), natural: $height) {
+                    VStack(alignment: .leading, spacing: 12) {
+                        if !info.note.isEmpty { Prose(source: info.note).equatable() }
+                        if !info.description.isEmpty { Prose(source: info.description).equatable() }
+                        if info.note.isEmpty, info.description.isEmpty { Text(words.noDescription).font(Look.bodyFont).foregroundStyle(Look.soft) }
+                        if !info.doneMeans.isEmpty {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(words.doneMeans).font(.system(size: 11.5, weight: .medium)).foregroundStyle(Look.faint)
+                                Prose(source: info.doneMeans).equatable()
+                            }
+                        }
+                    }
+                }
+            } else {
+                Text(peek.failed ? words.itemUnread : words.readingItem).font(Look.bodyFont).foregroundStyle(Look.soft)
+            }
+        }
+        .padding(16)
     }
 }
 

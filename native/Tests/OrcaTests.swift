@@ -26,6 +26,13 @@ func orcaTests() async {
         Check.that(Array(got) == ["agent", "send", "--id", "orca_session_id:\(chatID)", "--text=\(text)", "--json"], "\(got)")
     }
 
+    await Check.test("orca gets a short, fixed list of variables") {
+        let path = fakeCLI("env | cut -d= -f1 | tr '\\n' ' ' > \"$0.env\"\necho '{\"ok\":true,\"result\":{}}'")
+        _ = await OrcaRunner(path: path, inherited: ["HOME": "/tmp", "FAKE_ORCA_X": "1", "SECRET": "2", "LANG": "C"]).run(Commands.bots())
+        let seen = Set(try String(contentsOfFile: path + ".env", encoding: .utf8).split(separator: " ").map(String.init))
+        Check.that(seen.contains("HOME") && seen.contains("LANG") && !seen.contains("FAKE_ORCA_X") && !seen.contains("SECRET"), "\(seen)")
+    }
+
     await Check.test("a stuck orca is stopped with everything it started") {
         let mark = NSTemporaryDirectory() + UUID().uuidString
         let runner = OrcaRunner(path: fakeCLI("(sleep 30; touch '\(mark)') & echo $! > '\(mark).pid'\nsleep 30"), timeoutScale: 0.08)

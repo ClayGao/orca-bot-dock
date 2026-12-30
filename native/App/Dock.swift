@@ -2,7 +2,7 @@ import AppKit
 import Observation
 
 enum Sheet: Equatable {
-    case chats, options
+    case chats, options, item
 }
 
 struct Surroundings: Equatable {
@@ -33,6 +33,13 @@ final class Dock {
     private(set) var ids: [String] = []
     private(set) var drag: Drag?
     private(set) var spots: [Placement: Double]
+    private(set) var size: CGSize?
+    private(set) var edge: Edges?
+    private(set) var pulling: Edges?
+    private(set) var offered = false
+    private var usual: CGSize
+    @ObservationIgnored private var roomy: CGSize?
+    @ObservationIgnored private var zoneNow = Zone.outside
 
     @ObservationIgnored let store: Store
     @ObservationIgnored private var heights: [String: [Part: Double]] = [:]
@@ -43,6 +50,7 @@ final class Dock {
     @ObservationIgnored var onMotion: () -> Void = {}
     @ObservationIgnored var onRelease: () -> Void = {}
     @ObservationIgnored var onPlace: (Placement, [Placement: Double]) -> Void = { _, _ in }
+    @ObservationIgnored var onSize: (CGSize?, CGSize) -> Void = { _, _ in }
     @ObservationIgnored var onDisplay: (Int?) -> Void = { _ in }
     @ObservationIgnored var onHide: () -> Void = {}
     @ObservationIgnored var onOpenOrca: () -> Void = {}
@@ -50,13 +58,15 @@ final class Dock {
 
     var words: Words { store.words }
 
-    init(store: Store, placement: Placement, spots: [Placement: Double] = [:], surroundings: Surroundings, reduced: Bool = false, shown: Bool = true) {
+    init(store: Store, placement: Placement, spots: [Placement: Double] = [:], size: CGSize? = nil, usual: CGSize = Size.large, surroundings: Surroundings, reduced: Bool = false, shown: Bool = true) {
         self.store = store
         self.placement = placement
         self.surroundings = surroundings
         self.spots = spots
+        self.size = size
+        self.usual = usual
         ids = store.bots.map(\.id)
-        let layout = DockLayout.make(placement: placement, count: store.bots.count, screen: surroundings.screen, notch: surroundings.notch, labelWidth: Self.width(of: store.summary), spot: spots[placement] ?? 0.5)
+        let layout = DockLayout.make(placement: placement, count: store.bots.count, screen: surroundings.screen, notch: surroundings.notch, labelWidth: Self.width(of: store.summary), spot: spots[placement] ?? 0.5, dialog: size)
         stage = Stage(layout: layout, reduced: reduced, shown: shown)
         store.changed = { [weak self] in self?.sync() }
     }
@@ -71,7 +81,83 @@ final class Dock {
     func setReduced(_ on: Bool) { stage.reduced = on }
 
     private func layout(at spot: Double) -> DockLayout {
-        DockLayout.make(placement: placement, count: ids.count, screen: surroundings.screen, notch: surroundings.notch, labelWidth: Self.width(of: store.summary), spot: spot)
+        DockLayout.make(placement: placement, count: ids.count, screen: surroundings.screen, notch: surroundings.notch, labelWidth: Self.width(of: store.summary), spot: spot, dialog: size, windowFor: roomy)
+    }
+
+    var isLarge: Bool { size != nil }
+
+    func toggleSize() {
+        let before = stage.layout.dialogSize
+        size = size == nil ? usual : nil
+        resized(from: before)
+    }
+
+    private func resized(from before: CGSize) {
+        roomy = CGSize(width: max(before.width, roomy?.width ?? 0), height: max(before.height, roomy?.height ?? 0))
+        intent.pin()
+        sync()
+        onSize(size, usual)
+        onMotion()
+    }
+
+    private func edges(u: Double, depth: Double) -> Edges? {
+        let f = stage.frame
+        guard stage.open != nil, sheet == nil, stage.openness > 0.98, drag == nil, f.out > 0.99 else { return nil }
+        let reach = Size.edgeReach
+        let (low, high, far) = (u - f.boxLow, f.boxHigh - u, f.boxDepth - depth)
+        guard min(low, high, far) > -reach, depth > f.trayDepth + 26 else { return nil }
+        for (side, isLow) in [(low, true), (high, false)] where hypot(side - 9, far - 9) < 9 { return Edges(far: true, low: isLow, high: !isLow) }
+        guard abs(low) < reach || abs(high) < reach || abs(far) < reach else { return nil }
+        if abs(far) < reach { return min(low, high) > 26 ? Edges(far: true) : nil }
+        return far > 26 ? Edges(low: abs(low) < reach, high: abs(high) < reach) : nil
+    }
+
+    func grasp(_ edges: Edges) {
+        guard stage.open != nil, drag == nil, pulling == nil else { return }
+        pulling = edges
+        edge = edges
+        intent.pin()
+        onWake(nil)
+    }
+
+    func pull(to point: CGPoint) {
+        guard let pulling, let slot = stage.open else { return }
+        let screen = surroundings.screen
+        let layout = stage.layout
+        let before = CGSize(width: layout.wide, height: stage.tall.target)
+        var next = before
+        let u = layout.along(of: point, on: screen)
+        let depth = switch placement {
+        case .left: point.x
+        case .right: screen.width - point.x
+        case .top: point.y
+        }
+        if pulling.far {
+            if layout.isTop { next.height = depth - layout.trayDepth } else { next.width = depth - layout.trayDepth }
+        }
+        if pulling.low || pulling.high {
+            var (short, long) = (0.0, layout.along)
+            for _ in 0..<30 {
+                let middle = (short + long) / 2
+                let center = layout.dialogCenter(slot: slot, length: middle)
+                if pulling.high ? center + middle / 2 < u : center - middle / 2 > u { short = middle } else { long = middle }
+            }
+            if layout.isTop { next.width = short } else { next.height = short }
+        }
+        size = next
+        let fitted = self.layout(at: spots[placement] ?? 0.5).dialogSize
+        guard fitted != before || !layout.chosen else { return }
+        size = fitted
+        sync()
+        onMotion()
+    }
+
+    func letGo() {
+        guard pulling != nil else { return }
+        pulling = nil
+        edge = nil
+        if let size { usual = size }
+        onSize(size, usual)
     }
 
     func grab(at point: CGPoint) {
@@ -127,7 +213,7 @@ final class Dock {
         }
         let layout = layout(at: spots[placement] ?? 0.5)
         if layout != stage.layout || stage.moving {
-            stage.relayout(layout, spec: settling ? Tuning.drop : Tuning.tray, held: drag != nil)
+            stage.relayout(layout, spec: settling ? Tuning.drop : Tuning.tray, held: drag != nil, pulled: pulling != nil)
             if intent.open == nil { stage.hide() }
             onMotion()
         }
@@ -160,6 +246,7 @@ final class Dock {
         let f = stage.frame
         let depth = v + f.sunk
         guard depth >= -1, f.out > 0.3 else { return .outside }
+        if let edges = edges(u: u, depth: depth) { return .edge(edges) }
         if depth <= f.trayDepth, u >= f.trayLow, u <= f.trayHigh {
             if let slot = stage.layout.slots.firstIndex(where: { $0.reach.contains(u) }) { return .avatar(slot) }
             return .tray
@@ -172,10 +259,13 @@ final class Dock {
     }
 
     func pointer(at point: CGPoint) {
-        guard drag == nil else { return }
+        guard drag == nil, pulling == nil else { return }
         let (u, v) = stage.layout.fromWindow(point)
         let zone = zone(u: u, v: v)
         let slot: Int? = if case .avatar(let i) = zone { i } else { nil }
+        zoneNow = zone
+        let near: Edges? = if case .edge(let edges) = zone { edges } else { nil }
+        if near != edge { edge = near }
         if slot != stage.hovered {
             stage.hover(slot)
             if let id = slot.flatMap(botID) { store.warm(id) }
@@ -220,6 +310,24 @@ final class Dock {
         onMotion()
     }
 
+    func offer(_ on: Bool) -> Bool {
+        let bot = stage.open.flatMap(botID).flatMap(store.bot)
+        let fits = on && bot != nil && zoneNow == .dialog
+        if fits != offered { offered = fits }
+        return fits && bot?.host == nil
+    }
+
+    func receive(_ load: Pasted) -> Bool {
+        defer { offered = false }
+        guard let id = stage.open.flatMap(botID) else { return false }
+        intent.pin()
+        switch load {
+        case .files(let urls): return store.attach(urls, to: id)
+        case .image(let data): return store.paste(data, to: id) != nil
+        case .other: return false
+        }
+    }
+
     func compose(_ on: Bool) {
         if on, intent.open != nil { intent.pin() }
     }
@@ -248,7 +356,7 @@ final class Dock {
     private func fit() {
         guard let slot = stage.open else { return }
         let id = botID(at: slot) ?? ""
-        let content = hold(id) ?? stage.layout.shortest
+        let content = stage.layout.chosen ? stage.layout.tallest : hold(id) ?? stage.layout.shortest
         let list = sheet == nil ? 0 : heights[id]?[.sheet] ?? 0
         let before = stage.tall.target
         stage.fit(max(content, list))
@@ -262,9 +370,10 @@ final class Dock {
         case .open(let slot):
             if sheet != nil { show(nil) }
             if stage.open != slot { held = nil }
-            stage.show(slot, tall: hold(botID(at: slot) ?? "") ?? stage.layout.shortest)
+            stage.show(slot, tall: stage.layout.chosen ? stage.layout.tallest : hold(botID(at: slot) ?? "") ?? stage.layout.shortest)
             store.opened(botID(at: slot))
         case .close:
+            letGo()
             if sheet != nil { show(nil) }
             stage.hide()
             store.opened(nil)
@@ -273,5 +382,19 @@ final class Dock {
         onMotion()
     }
 
-    func step(_ dt: Double) { stage.step(dt) }
+    func step(_ dt: Double) {
+        stage.step(dt)
+        if roomy != nil, pulling == nil, stage.still {
+            roomy = nil
+            sync()
+        }
+    }
+
+    func follow(_ url: URL, from bot: Bot) -> Bool {
+        guard let number = Markdown.itemNumber(url) else { return false }
+        if store.showAsk(number: number, for: bot.id) { return true }
+        store.peek(at: number, on: bot.host?.on)
+        if sheet != .item { show(.item) }
+        return true
+    }
 }

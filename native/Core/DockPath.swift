@@ -15,13 +15,14 @@ struct DockFrame: Equatable {
     var openness = 0.0
     var spread = 0.0
     var tall = 0.0
+    var words = 1.0
 
     var boxLow: Double { boxCenter - boxHalf }
     var boxHigh: Double { boxCenter + boxHalf }
     var sunk: Double { (1 - out) * (trayDepth + 6) }
 
     var contentOpacity: Double {
-        smoothstep(Tuning.contentStart, Tuning.contentEnd, min(openness, spread)) * fade
+        smoothstep(Tuning.contentStart, Tuning.contentEnd, min(openness, spread)) * clamp(words, 0, 1) * fade
     }
 }
 

@@ -5,6 +5,13 @@ struct Prefs: Codable, Equatable {
     var display: String?
     var hidden = false
     var spots: [String: Double]?
+    var size: [Double]?
+    var usual: [Double]?
+
+    static func size(_ value: [Double]?) -> CGSize? {
+        guard let value, value.count == 2, value.allSatisfy({ $0.isFinite && $0 > 0 && $0 < 10_000 }) else { return nil }
+        return CGSize(width: value[0], height: value[1])
+    }
 
     var places: [Placement: Double] {
         Dictionary(uniqueKeysWithValues: (spots ?? [:]).compactMap { key, value in
@@ -59,18 +66,20 @@ final class Live: NSObject, NSApplicationDelegate {
         self.headless = headless
         prefsPath = state + "/prefs.json"
         prefs = Prefs.load(prefsPath)
-        let runner = OrcaRunner(path: orca)
-        store = Store(runner: runner, words: .system())
+        let runner = OrcaRunner(path: orca, onlyReads: headless)
+        let bin = PasteBin(folder: headless ? nil : URL(fileURLWithPath: state + "/pasted"))
+        store = Store(runner: runner, words: .system(), bin: bin)
         let around = headless ? Surroundings(screen: CGSize(width: 1440, height: 900)) : PanelController.surroundings(display: prefs.display)
-        dock = Dock(store: store, placement: prefs.place, spots: prefs.places, surroundings: around, reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, shown: false)
+        dock = Dock(store: store, placement: prefs.place, spots: prefs.places, size: Prefs.size(prefs.size), usual: Prefs.size(prefs.usual) ?? Size.large, surroundings: around, reduced: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, shown: false)
         control = Control(path: state + "/s")
         life = Lifeline(runner: runner, key: key) { Live.leave() }
         super.init()
+        DispatchQueue.global(qos: .utility).async { bin.sweep() }
     }
 
     private static func leave() {
         keep?.control.shut()
-        keep?.store.stop()
+        keep?.store.quit()
         exit(0)
     }
 
@@ -80,6 +89,13 @@ final class Live: NSObject, NSApplicationDelegate {
             var next = self.prefs
             next.place = place
             next.spots = spots.isEmpty ? nil : Dictionary(uniqueKeysWithValues: spots.map { ($0.rawValue, $1) })
+            self.prefs = next
+        }
+        dock.onSize = { [weak self] size, usual in
+            guard let self else { return }
+            var next = self.prefs
+            next.size = size.map { [$0.width, $0.height] }
+            next.usual = [usual.width, usual.height]
             self.prefs = next
         }
         dock.onHide = { [weak self] in self?.setHidden(true) }
@@ -94,6 +110,7 @@ final class Live: NSObject, NSApplicationDelegate {
         life.follow(pid: orcaPid)
         life.begin()
         store.onOpenInOrca = { [weak self] in self?.raiseOrca() }
+        store.onOpenLink = { [weak self] in self?.follow($0) }
         store.start()
         guard !headless else { return }
         let panel = PanelController(dock: dock, display: prefs.display)
@@ -107,6 +124,11 @@ final class Live: NSObject, NSApplicationDelegate {
         dock.close()
         guard !headless else { return }
         NSRunningApplication(processIdentifier: orcaPid)?.activate()
+    }
+
+    private func follow(_ link: URL) {
+        guard !headless, link.scheme == "orca", let app = NSRunningApplication(processIdentifier: orcaPid)?.bundleURL else { return }
+        NSWorkspace.shared.open([link], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
     }
 
     private func setHidden(_ on: Bool) {
@@ -138,6 +160,6 @@ final class Live: NSObject, NSApplicationDelegate {
             DispatchQueue.main.async { MainActor.assumeIsolated { Live.leave() } }
         default: return #"{"ok":false}"#
         }
-        return #"{"ok":true,"pid":\#(getpid()),"place":"\#(prefs.place.rawValue)","hidden":\#(prefs.hidden),"build":"\#(build)","phase":"\#(store.phase)","bots":\#(store.bots.count),"pictures":\#(store.bots.filter { $0.image != nil }.count),"chats":\#(store.bots.reduce(0) { $0 + $1.chats.count }),"read":\#(store.readings.values.filter { $0.talk != nil }.count)}"#
+        return #"{"ok":true,"pid":\#(getpid()),"place":"\#(prefs.place.rawValue)","hidden":\#(prefs.hidden),"build":"\#(build)","phase":"\#(store.phase)","bots":\#(store.bots.count),"pictures":\#(store.bots.filter { $0.image != nil }.count),"chats":\#(store.bots.reduce(0) { $0 + $1.chats.count }),"read":\#(store.readings.values.filter { $0.talk != nil }.count),"waiting":\#(store.waiting),"questions":\#(store.inquiries.values.filter { $0.question != nil }.count)}"#
     }
 }

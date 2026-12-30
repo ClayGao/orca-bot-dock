@@ -29,8 +29,10 @@ enum Tuning {
     static let sheet = SpringSpec(response: 0.28, damping: 1.0)
     static let reducedFade = 0.14
 
-    static let contentStart = 0.74
-    static let contentEnd = 0.99
+    static let contentStart = 0.02
+    static let contentEnd = 0.22
+    static let contentIn = SpringSpec(response: 0.12, damping: 1.0)
+    static let contentOut = SpringSpec(response: 0.10, damping: 1.0)
     static let contentShift = 10.0
     static let magnet = 16.0
     static let dragStart = 3.0
@@ -57,6 +59,9 @@ enum Tuning {
     static let talkEveryQuiet = 2.5
     static let slowestRetry = 60.0
     static let readTimeout = 15.0
+    static let answerHold = 3
+    static let tapGuard = 0.4
+    static let answerReuse = 1.5
     static let sendTimeout = 75.0
     static let orphanChecks = [0.6, 2.0, 5.0]
     static let orphanEvery = 45.0
@@ -84,6 +89,9 @@ enum Size {
     static let topEdgeFillet = 8.0
     static let jointRadius = 14.0
     static let shortest = 300.0
+    static let narrowest = 340.0
+    static let large = CGSize(width: 680, height: 780)
+    static let edgeReach = 5.0
     static let shadowRoom = 64.0
     static let endRoom = 54.0
 

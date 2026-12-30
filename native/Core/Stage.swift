@@ -16,6 +16,8 @@ struct Stage {
     private var half: Spring
     private var depth: Spring
     private(set) var tall: Spring
+    private var wide: Spring
+    private var words = Spring(0, spec: Tuning.contentIn)
     private var fade = 1.0
     private var pending: DockLayout?
     var reduced = false
@@ -29,6 +31,7 @@ struct Stage {
         half = Spring(layout.restHalf, spec: Tuning.lengthOpen)
         depth = Spring(0, spec: Tuning.depthOpen)
         tall = Spring(layout.shortest, spec: Tuning.resize)
+        wide = Spring(layout.wide, spec: Tuning.resize)
         presence = layout.slots.map { _ in Spring(0, spec: Tuning.swap) }
         lifts = layout.slots.map { _ in Spring(0, spec: Tuning.lift) }
         depth.snap(restDepth)
@@ -38,12 +41,12 @@ struct Stage {
     private var restDepth: Double { layout.trayDepth - 3 }
 
     var openness: Double {
-        let span = layout.isTop ? tall.value : layout.dialogDepth - layout.trayDepth
+        let span = layout.isTop ? tall.value : wide.value
         return span > 0 ? (depth.value - layout.trayDepth) / span : 0
     }
 
     private var spread: Double {
-        let span = ((layout.isTop ? layout.dialogLength : tall.value) / 2 - layout.restHalf)
+        let span = ((layout.isTop ? wide.value : tall.value) / 2 - layout.restHalf)
         return span > 0 ? (half.value - layout.restHalf) / span : 0
     }
 
@@ -61,7 +64,8 @@ struct Stage {
             fade: reduced ? fade : 1,
             openness: openness,
             spread: spread,
-            tall: tall.value
+            tall: tall.value,
+            words: words.value
         )
     }
 
@@ -115,7 +119,9 @@ struct Stage {
         center.aim(layout.dialogCenter(slot: slot, length: length), spec: Tuning.travel)
         half.aim(length / 2, spec: Tuning.lengthOpen)
         depth.aim(deep, spec: Tuning.depthOpen)
+        words.aim(1, spec: Tuning.contentIn)
         if reduced {
+            words.snap(1)
             tall.snap(tall.target)
             if hidden, !wasOpen { fade = 0 }
             center.snap(center.target)
@@ -129,6 +135,7 @@ struct Stage {
         open = nil
         origin = slot
         if reduced { return }
+        words.aim(0, spec: Tuning.contentOut)
         let home = layout.slots[slot].center
         center.aim(home, spec: abs(center.value - home) < half.value / 2 ? Tuning.home : Tuning.lengthClose)
         half.aim(layout.restHalf, spec: Tuning.lengthClose)
@@ -156,7 +163,7 @@ struct Stage {
         out.aim(on ? 1 : 0, spec: on ? Tuning.slideOut : Tuning.slideAway)
     }
 
-    mutating func relayout(_ next: DockLayout, spec: SpringSpec = Tuning.tray, held: Bool = false) {
+    mutating func relayout(_ next: DockLayout, spec: SpringSpec = Tuning.tray, held: Bool = false, pulled: Bool = false) {
         if next.placement != layout.placement || next.notch != layout.notch {
             if out.target > 0.5 || pending != nil {
                 hide()
@@ -184,12 +191,18 @@ struct Stage {
             trayHigh.snap(next.trayHigh)
         }
         if let slot = open, slot < count {
-            tall.aim(clamp(tall.target, next.shortest, next.tallest))
-            center.aim(next.dialogCenter(slot: slot, length: length))
-            half.aim(length / 2)
-            depth.aim(deep)
+            let resized = abs(next.wide - wide.target) > 0.01 || next.chosen || pulled
+            let spec = resized ? Tuning.resize : nil
+            tall.aim(next.chosen ? next.tallest : clamp(tall.target, next.shortest, next.tallest), spec: spec)
+            wide.aim(next.wide, spec: spec)
+            center.aim(next.dialogCenter(slot: slot, length: length), spec: spec)
+            half.aim(length / 2, spec: spec)
+            depth.aim(deep, spec: spec)
+            if pulled || reduced && resized { for spring in [\Stage.tall, \Stage.wide, \Stage.center, \Stage.half, \Stage.depth] as [WritableKeyPath<Stage, Spring>] { self[keyPath: spring].snap(self[keyPath: spring].target) } }
         } else {
+            wide.snap(next.wide)
             open = nil
+            words.aim(0, spec: Tuning.contentOut)
             origin = min(origin, count - 1)
             center.aim(next.slots[origin].center)
             half.aim(next.restHalf)
@@ -225,9 +238,11 @@ struct Stage {
         half.step(dt)
         depth.step(dt)
         tall.step(dt)
+        wide.step(dt)
         out.step(dt, scale: 0.05)
         sheet.step(dt, scale: 0.05)
         grip.step(dt, scale: 0.05)
+        words.step(dt, scale: 0.05)
         for i in presence.indices { presence[i].step(dt, scale: 0.05) }
         for i in lifts.indices { lifts[i].step(dt, scale: 0.05) }
         if reduced {
@@ -248,8 +263,8 @@ struct Stage {
     }
 
     var still: Bool {
-        guard pending == nil, [trayLow, trayHigh, center, half, depth, tall].allSatisfy({ $0.settled() }) else { return false }
-        guard out.settled(scale: 0.05), sheet.settled(scale: 0.05), grip.settled(scale: 0.05) else { return false }
+        guard pending == nil, [trayLow, trayHigh, center, half, depth, tall, wide].allSatisfy({ $0.settled() }) else { return false }
+        guard out.settled(scale: 0.05), sheet.settled(scale: 0.05), grip.settled(scale: 0.05), words.settled(scale: 0.05) else { return false }
         guard (presence + lifts).allSatisfy({ $0.settled(scale: 0.05) }) else { return false }
         return !reduced || (open == nil ? openness <= 0 : fade == 1)
     }

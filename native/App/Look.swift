@@ -12,6 +12,7 @@ enum Look {
     static let faint = Color.white.opacity(0.36)
     static let waiting = Color(red: 1.0, green: 0.80, blue: 0.26)
     static let working = Color(red: 0.24, green: 0.80, blue: 0.47)
+    static let sending = Color(red: 0.45, green: 0.68, blue: 1.0)
     static let send = Color(red: 0.23, green: 0.51, blue: 0.98)
 
     static let tiles: [(Color, Color)] = [

@@ -95,7 +95,7 @@ func remoteTests() async {
         Check.that(try Commands.agents(on: chat.host).args == ["agent", "list"] + tail, "agents")
         Check.that(try Commands.chats(bot: "Far", on: chat.host).args == ["bot", "chats", "--bot", "Far"] + tail, "chats")
         Check.that(try Commands.items(bot: "Far", on: chat.host).args == ["bot", "item", "list", "--bot", "Far", "--limit", "100"] + tail, "items")
-        Check.that(try Commands.read(chat: chat).args == ["agent", "read", "orca_session_id:\(id)", "--limit", "60"] + tail, "read")
+        Check.that(try Commands.read(chat: chat).args == ["agent", "read", "orca_session_id:\(id)", "--limit", "100"] + tail, "read")
         Check.that(try Commands.send(chat: chat, text: "hi", retry: requestID).args == ["agent", "send", "--id", "orca_session_id:\(id)", "--text=hi", "--retry-request", requestID] + tail, "send")
         for command in [try Commands.agents(on: chat.host), try Commands.chats(bot: "Far", on: chat.host), try Commands.items(bot: "Far", on: chat.host), try Commands.read(chat: chat), try Commands.send(chat: chat, text: "hi"), try Commands.send(chat: chat, text: "hi", retry: requestID)] {
             Check.that(Commands.isAllowed(command.args), "\(command.args)")
@@ -224,7 +224,7 @@ func remoteTests() async {
         let waits = (1...7).map { Store.pause(.agents(attic), missed: $0, base: 20) }
         Check.that(waits == [30, 60, 120, 240, 300, 300, 300], "\(waits)")
         let zh = Words(chinese: true)
-        Check.that(zh.away("Attic Mac") == "連不到 Attic Mac" && zh.away("閣樓") == "連不到閣樓" && zh.answer(on: "Attic Mac").hasSuffix("它在 Attic Mac。"), "spacing")
+        Check.that(zh.away("Attic Mac") == "連不到 Attic Mac" && zh.away("閣樓") == "連不到閣樓", "spacing")
         Check.that(Store.pause(.agents(nil), missed: 1, base: 10) == 10, "local as before")
     }
 
@@ -247,16 +247,18 @@ func remoteTests() async {
         store.stop()
     }
 
-    await Check.test("opening in Orca works here and does nothing there") {
+    await Check.test("opening in Orca runs a command here, and there only follows a link") {
         let orca = PairedOrca()
         let store = await filled(orca)
         var raised = 0
+        var links: [URL] = []
         store.onOpenInOrca = { raised += 1 }
+        store.onOpenLink = { links.append($0) }
         store.openInOrca(far)
         try await Task.sleep(for: .milliseconds(100))
-        Check.that(raised == 0 && !(orca.calls(on: attic) + orca.calls(on: "")).contains { $0.contains("open") }, "not there")
+        Check.that(links.map(\.absoluteString) == ["orca://bot/\(near)"] && !(orca.calls(on: attic) + orca.calls(on: "")).contains { $0.contains("open") }, "no command there")
         store.openInOrca(near)
-        Check.that(await Check.until { raised == 1 } && orca.calls(on: "").contains { $0.contains("open") }, "here")
+        Check.that(await Check.until { raised == 2 } && links.count == 1 && orca.calls(on: "").contains { $0.contains("open") }, "here")
         store.stop()
     }
 }

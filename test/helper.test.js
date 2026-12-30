@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import { DEFAULT_ORCA, helperEnv, makeHelper, orcaPath, pluginKey, sourceHash } from '../src/helper.js'
 import { createWorker } from '../src/worker.js'
@@ -20,6 +21,28 @@ test('only an absolute orca that can run is taken from the environment', () => {
   assert.equal(orcaPath({ ORCA_CLI_COMMAND: '/a/orca' }, () => true), '/a/orca')
   assert.equal(orcaPath({ ORCA_CLI_COMMAND: '/a/orca' }, () => false), DEFAULT_ORCA)
   assert.equal(orcaPath({ ORCA_CLI_COMMAND: 'orca' }, () => true), DEFAULT_ORCA)
+})
+
+test('an Orca in the Applications folder of the user is found when there is no other', () => {
+  const own = `/Users/me${DEFAULT_ORCA}`
+  assert.equal(orcaPath({}, (path) => path === own, '/Users/me'), own)
+  assert.equal(orcaPath({}, () => true, '/Users/me'), DEFAULT_ORCA)
+  assert.equal(orcaPath({}, () => false, '/Users/me'), DEFAULT_ORCA)
+})
+
+test('a new build removes old builds and halves of builds, and nothing else', async (t) => {
+  const { state } = bench(t, { built: false })
+  const bin = join(state, 'bin')
+  mkdirSync(bin, { recursive: true })
+  const old = `bot-dock-${'0'.repeat(16)}`
+  for (const name of [old, `${old}.new.123`, 'notes.txt']) writeFileSync(join(bin, name), '')
+  const execFile = (file, args, options, done) => {
+    if (args[1]) writeFileSync(args[1], '', { mode: 0o755 })
+    done(null, '', '')
+  }
+  const helper = makeHelper({ root, state, key: 'local.bot-dock', orcaPid: 2, orca: '/x', env: {}, tries: 0, execFile, spawn: () => ({ on() {}, unref() {} }) })
+  await assert.rejects(helper.connect())
+  assert.deepEqual(readdirSync(bin).sort(), [`bot-dock-${helper.build}`, 'notes.txt'].sort())
 })
 
 test('unknown requests are refused before they are written', (t) => {

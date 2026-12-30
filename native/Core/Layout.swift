@@ -30,11 +30,46 @@ struct DockLayout: Equatable {
     var trayRadius: Double
     var fillet: Double
     var notch: Notch?
+    var chosen = false
 
     var along: Double { placement == .top ? window.width : window.height }
     var isTop: Bool { placement == .top }
 
-    static func make(placement: Placement, count: Int, screen: CGSize, notch: Notch?, labelWidth: Double, spot: Double = 0.5) -> DockLayout {
+    static func make(placement: Placement, count: Int, screen: CGSize, notch: Notch?, labelWidth: Double, spot: Double = 0.5, dialog: CGSize? = nil, windowFor: CGSize? = nil) -> DockLayout {
+        var layout = plain(placement: placement, count: count, screen: screen, notch: notch, labelWidth: labelWidth, spot: spot)
+        guard dialog != nil || windowFor != nil else { return layout }
+        let most = room(placement, on: screen, layout: layout)
+        func fit(_ size: CGSize) -> CGSize {
+            CGSize(width: clamp(size.width, Size.narrowest, most.width), height: clamp(size.height, min(Size.shortest, most.height), most.height))
+        }
+        if let size = dialog.map(fit) {
+            if layout.isTop {
+                layout.dialogLength = max(size.width, layout.dialogLength > Size.topDialogLength ? layout.dialogLength : layout.trayHigh - layout.trayLow + 24)
+                layout.dialogDepth = layout.trayDepth + size.height
+            } else {
+                layout.dialogDepth = layout.trayDepth + size.width
+                layout.dialogLength = size.height
+            }
+            layout.chosen = true
+        }
+        let held = windowFor.map(fit) ?? .zero
+        if layout.isTop {
+            layout.window.height = max(layout.dialogDepth, layout.trayDepth + held.height) + Size.shadowRoom
+        } else {
+            layout.window.width = max(layout.dialogDepth, layout.trayDepth + held.width) + Size.shadowRoom
+        }
+        return layout
+    }
+
+    private static func room(_ placement: Placement, on screen: CGSize, layout: DockLayout) -> CGSize {
+        placement == .top
+            ? CGSize(width: layout.along - Size.shadowRoom * 1.5, height: screen.height - 90 - layout.trayDepth)
+            : CGSize(width: screen.width * 0.72 - layout.trayDepth, height: layout.along - Size.shadowRoom * 1.5)
+    }
+
+    var dialogSize: CGSize { isTop ? CGSize(width: dialogLength, height: tallest) : CGSize(width: dialogDepth - trayDepth, height: dialogLength) }
+
+    private static func plain(placement: Placement, count: Int, screen: CGSize, notch: Notch?, labelWidth: Double, spot: Double) -> DockLayout {
         let shown = max(1, count)
         if placement == .top {
             let room = min(screen.width - 80, 860)
@@ -141,6 +176,7 @@ struct DockLayout: Equatable {
     }
 
     var restHalf: Double { !isTop && slots.count == 1 ? (trayHigh - trayLow) / 2 : avatar / 2 }
+    var wide: Double { isTop ? dialogLength : dialogDepth - trayDepth }
     var tallest: Double { isTop ? dialogDepth - trayDepth : dialogLength }
     var shortest: Double { min(Size.shortest, tallest) }
 

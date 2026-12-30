@@ -140,7 +140,7 @@ enum Studio {
         let middle = layout.isTop ? whole.minX + (layout.trayLow + layout.trayHigh) / 2 : whole.minY + (layout.trayLow + layout.trayHigh) / 2
         let area = layout.isTop
             ? CGRect(x: middle - 450, y: whole.minY, width: 900, height: whole.height)
-            : CGRect(x: whole.minX, y: middle - 379, width: whole.width, height: 758)
+            : CGRect(x: whole.minX, y: middle - max(379, layout.dialogLength / 2 + 40), width: whole.width, height: max(758, layout.dialogLength + 80))
         return area.intersection(whole)
     }
 

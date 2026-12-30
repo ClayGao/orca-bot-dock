@@ -27,7 +27,7 @@ enum Entry {
     nonisolated static let usage = """
     bot-dock --render <scene|all> --out <file|folder> [--place left|right|top] [--desk desktop|laptop] [--lang en|zh] [--scale 1|2] [--crop] [--solo]
     bot-dock --film open|close|interrupt|switch|drag|grow --out <folder> [--place ...] [--desk ...] [--lang ...] [--fps 60] [--reduced] [--solo]
-    bot-dock --showcase chat|ask|left|top|paired|options --out <file> [--night] [--scale 2] [--crop 576x384]
+    bot-dock --showcase chat|ask|busy|files|left|top|paired|options --out <file> [--night] [--scale 2] [--crop 576x384]
     bot-dock --showcase hero|drag --out <folder> [--night] [--scale 1.5] [--fps 60]
     bot-dock --bench
     bot-dock --version
@@ -62,7 +62,7 @@ enum Entry {
     private static func look(_ options: Options) -> (Placement, Desk, Words, Double) {
         guard let place = Placement(rawValue: options["place"] ?? "right"),
               let desk = ["desktop": Desk.desktop, "laptop": Desk.laptop][options["desk"] ?? "desktop"],
-              let words = ["en": Words(chinese: false), "zh": Words(chinese: true)][options["lang"] ?? "zh"],
+              let words = ["en": Words(chinese: false), "zh": Words(chinese: true)][options["lang"] ?? "en"],
               let scale = Double(options["scale"] ?? "1"), scale == 1 || scale == 2 else { fail() }
         return (place, desk, words, scale)
     }

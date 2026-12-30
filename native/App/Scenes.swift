@@ -16,7 +16,10 @@ struct Scene {
 
     static let names = [
         "closed", "hover", "grip", "open", "waiting", "markdown", "long-chat", "long-name", "one-bot", "eight-bots", "eight-open",
-        "orca-closed", "failed", "stale", "loading", "no-bots", "empty", "chats", "options", "sending", "draft", "refused", "typing", "far-waiting", "far-away", "far-unread"
+        "orca-closed", "failed", "stale", "loading", "no-bots", "empty", "chats", "options", "sending", "draft", "refused", "typing", "far-waiting", "far-away", "far-unread",
+        "ask-draft", "ask-three", "ask-multi", "ask-other", "ask-many", "ask-folded", "ask-holding", "ask-sending", "ask-sent", "ask-unsure", "ask-failed", "ask-changed", "ask-late", "ask-words", "ask-approval", "ask-left",
+        "queued", "steer", "steered", "files", "sent-files", "drop", "far-files", "compact", "compact-refused",
+        "reading", "tools", "earlier", "item", "large", "large-ask", "large-chat", "edge"
     ]
 
     static func make(_ name: String, placement: Placement, desk: Desk, words: Words, solo: Bool = false) -> Scene? {
@@ -33,15 +36,70 @@ struct Scene {
         switch name {
         case "closed":
             open = nil
-            if !solo { store.bots[1].asks = [Fixtures.ask(words, chat: store.bots[1].chat)] }
+            if !solo { Fixtures.ask(store, 1) }
         case "hover", "grip": open = nil
         case "waiting":
             open = 1
-            store.bots[1].asks = [Fixtures.ask(words, chat: store.bots[1].chat)]
+            Fixtures.ask(store, 1)
+        case "queued", "steered":
+            let chat = store.bots[0].chat!
+            store.readings[chat]?.talk?.working = true
+            store.letters = [Outgoing(id: UUID(), chat: chat, text: zh ? "順便列一下要買的東西。" : "And list what to buy.", now: name == "steered", delivery: .sent(queued: true))]
+        case "steer":
+            store.readings[store.bots[0].chat!]?.talk?.working = true
+            store.drafts[store.bots[0].id] = zh ? "等等，先不要買土，家裡還有半包。" : "Wait, don't buy soil. There is half a bag at home."
+        case "files":
+            store.drafts[store.bots[0].id] = zh ? "這盆是不是太擠了？" : "Is this pot too crowded?"
+            store.files[store.bots[0].id] = [
+                Enclosure(path: "/tmp/orca-paste.png", pasted: true, image: Fixtures.picture()),
+                Enclosure(path: zh ? "/Users/me/Documents/種菜筆記.pdf" : "/Users/me/Documents/garden notes.pdf")
+            ]
+        case "sent-files":
+            let text = zh ? "這盆是不是太擠了？" : "Is this pot too crowded?"
+            store.readings[store.bots[0].chat!]?.talk?.lines.append(.mine(Attach.join(text, ["/tmp/orca-paste-1790000000000-11111111-2222-4333-8444-555555555555.png", zh ? "/Users/me/Documents/種菜筆記.pdf" : "/Users/me/Documents/garden notes.pdf"])))
+        case "far-files":
+            Fixtures.far(store, [0])
+            store.attach([URL(fileURLWithPath: "/Users/me/garden.pdf")], to: store.bots[0].id)
+        case "compact", "compact-refused":
+            store.drafts[store.bots[0].id] = "/compact"
+            store.agents[store.bots[0].chat!] = AgentRecord(agent: name == "compact" ? "claude" : nil)
         case "far-waiting":
             open = 1
             Fixtures.far(store, [1, 2])
-            store.bots[1].asks = [Fixtures.ask(words, chat: store.bots[1].chat)]
+            Fixtures.ask(store, 1)
+        case "reading", "large": store.readings[store.bots[0].chat!] = Reading(talk: Fixtures.reading(words))
+        case "large-ask":
+            open = 1
+            Fixtures.ask(store, 1, "ask-draft")
+        case "large-chat": store.readings[store.bots[0].chat!] = Reading(talk: Talk(lines: (0..<5).flatMap { Fixtures.talk(words, $0).lines }))
+        case "tools":
+            var talk = Fixtures.talk(words, 0)
+            talk.lines.insert(.tools([ToolUse(name: "Read", count: 2), ToolUse(name: "WebSearch", count: 1)]), at: 1)
+            talk.lines += [.mine(zh ? "順便查一下這週會不會下雨。" : "Check whether it rains this week."), .tools([ToolUse(name: "Read", count: 1), ToolUse(name: "Bash", count: 7)])]
+            talk.working = true
+            store.readings[store.bots[0].chat!] = Reading(talk: talk)
+        case "earlier":
+            var talk = Fixtures.talk(words, 2)
+            talk.cut = true
+            store.readings[store.bots[0].chat!] = Reading(talk: talk)
+        case "item":
+            sheet = .item
+            store.peek = Peek(number: 12, info: ItemInfo(number: 12, title: zh ? "陽台菜園" : "Balcony garden", status: "in_progress", description: zh ? "把兩個空盆子種起來。\n\n- 先種蘿蔔\n- 香菜晚兩天" : "Plant the two empty pots.\n\n- Radishes first\n- Coriander two days later", doneMeans: zh ? "兩盆都發芽，而且排好澆水的日子。" : "Both pots have sprouted and the watering days are set.", note: ""))
+        case "edge": break
+        case "ask-left":
+            open = nil
+            Fixtures.ask(store, 1, name)
+        case "ask-many", "ask-folded":
+            open = 1
+            for n in 0..<3 { Fixtures.ask(store, 1, ["", "ask-draft", "ask-multi"][n], n: n) }
+            if name == "ask-folded" { store.folded = [store.bots[1].id] }
+        case "ask-approval":
+            open = 1
+            store.bots[1].blocked = true
+            store.readings[store.bots[1].chat!]?.talk?.ask = Ask(text: zh ? "可以把「澆水提醒」加到行事曆嗎？" : "May I add “Water the pots” to the calendar?", more: 0, chat: nil, kind: .approval)
+        case _ where name.hasPrefix("ask-"):
+            open = 1
+            Fixtures.ask(store, 1, name)
         case "far-away", "far-unread":
             open = 1
             Fixtures.far(store, [1, 2])
@@ -56,8 +114,8 @@ struct Scene {
             store.bots[0].chats[0] = ChatRecord(id: store.bots[0].chat!, title: zh ? "一個標題也非常非常長的聊天，長到一行放不下所以要截斷才行" : "A chat whose title is also far too long to fit on one line and has to be cut", home: false, at: 1)
         case "eight-bots":
             open = nil
-            store.bots[2].asks = [Fixtures.ask(words, chat: nil)]
-            store.bots[6].asks = [Fixtures.ask(words, chat: nil)]
+            Fixtures.ask(store, 2)
+            Fixtures.ask(store, 6, n: 1)
         case "eight-open": open = 6
         case "orca-closed": store.phase = .closed
         case "failed": store.readings[store.bots[0].chat!] = Reading(talk: nil, failure: "timeout")
@@ -83,6 +141,7 @@ struct Scene {
         default: break
         }
         let dock = Dock(store: store, placement: placement, surroundings: Surroundings(screen: desk.size, notch: desk.notch))
+        if name.hasPrefix("large") { dock.toggleSize() }
         if let open { dock.present(open, sheet: sheet) }
         if name == "grip" {
             let layout = dock.stage.layout
@@ -90,6 +149,14 @@ struct Scene {
         }
         if name == "hover" { dock.stage(hover: 0) }
         dock.finish()
+        if name == "drop" {
+            dock.pointer(at: dock.stage.layout.toWindow(dock.stage.frame.boxCenter, dock.stage.frame.boxDepth / 2))
+            _ = dock.offer(true)
+        }
+        if name == "edge" {
+            let f = dock.stage.frame
+            dock.pointer(at: dock.stage.layout.toWindow(f.boxCenter, f.boxDepth - 1))
+        }
         return Scene(dock: dock, desk: desk)
     }
 }

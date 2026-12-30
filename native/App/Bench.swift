@@ -2,7 +2,7 @@ import AppKit
 import SwiftUI
 
 enum Build {
-    static let version = "0.1.0"
+    static let version = "0.2.0"
 }
 
 @MainActor
@@ -10,6 +10,10 @@ enum Bench {
     static func run() {
         guard let scene = Scene.make("hover", placement: .right, desk: .desktop, words: Words(chinese: false)) else { return }
         let dock = scene.dock
+        for bot in dock.store.bots {
+            let long = (0..<8).flatMap { n in Fixtures.reading(dock.words).lines + Fixtures.talk(dock.words, n).lines }
+            dock.store.readings[bot.chat!] = Reading(talk: Talk(lines: long))
+        }
         let layout = dock.stage.layout
         dock.present(0)
         var path = 0.0

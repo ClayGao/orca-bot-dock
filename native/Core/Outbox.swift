@@ -7,10 +7,47 @@ enum Delivery: Equatable {
     case unsure(canRetry: Bool)
 }
 
+struct Wire {
+    let runner: OrcaRunning
+
+    func deliver(_ text: String, to chat: ChatRef, retry: String?, now: Bool = false, agent: @MainActor () -> String? = { nil }, stopped: @MainActor () -> Bool = { false }) async -> (delivery: Delivery, requestID: String?) {
+        var queued = false
+        var reader: String?
+        if retry == nil {
+            guard let look = try? Commands.read(chat: chat) else { return (.failed("refused"), nil) }
+            switch await runner.run(look) {
+            case .failure(let failure):
+                return (.failed(failure.code), nil)
+            case .success(let result):
+                let talk = Records.talk(result, mailLabel: "")
+                if talk.ask != nil { return (.failed("asking"), nil) }
+                queued = talk.working
+                reader = result["agent"] as? String
+            }
+        }
+        guard await !stopped() else { return (.failed("stopped"), nil) }
+        let listed = await agent()
+        guard let command = try? Commands.send(chat: chat, text: text, retry: retry, now: now, agent: retry != nil || reader == listed ? listed : nil) else {
+            return retry == nil ? (.failed("refused"), nil) : (.unsure(canRetry: true), retry)
+        }
+        switch await runner.run(command) {
+        case .success(let result) where result["status"] as? String == "accepted":
+            let place = (result["receipt"] as? [String: Any])?["delivery"] as? String
+            return (.sent(queued: place.map { $0 == "admitted_queued" } ?? queued), nil)
+        case .success:
+            return (.unsure(canRetry: retry != nil), retry)
+        case .failure(let failure):
+            let request = failure.requestID ?? retry
+            return request != nil || failure.mayHaveRun ? (.unsure(canRetry: request != nil), request) : (.failed(failure.code), nil)
+        }
+    }
+}
+
 struct Outgoing: Equatable, Identifiable {
     let id: UUID
     let chat: ChatRef
     let text: String
+    var now = false
     var delivery = Delivery.sending
     var requestID: String?
     var seenBefore = 0
@@ -19,22 +56,23 @@ struct Outgoing: Equatable, Identifiable {
 
 @MainActor
 final class Outbox {
-    private let runner: OrcaRunning
+    private let wire: Wire
     private(set) var letters: [Outgoing] = []
     var changed: () -> Void = {}
+    var agent: (ChatRef) -> String? = { _ in nil }
 
-    init(runner: OrcaRunning) { self.runner = runner }
+    init(runner: OrcaRunning) { wire = Wire(runner: runner) }
 
     func letters(for chat: ChatRef) -> [Outgoing] { letters.filter { $0.chat == chat } }
 
     func isSending(to chat: ChatRef) -> Bool { letters.contains { $0.chat == chat && $0.delivery == .sending } }
 
     @discardableResult
-    func send(_ raw: String, to chat: ChatRef, seenBefore: Int = 0, id: UUID = UUID()) -> Task<Void, Never>? {
+    func send(_ raw: String, to chat: ChatRef, seenBefore: Int = 0, now: Bool = false, id: UUID = UUID()) -> Task<Void, Never>? {
         let text = Commands.tidy(raw)
-        guard Commands.isSendable(text), Commands.isChat(chat) else { return nil }
+        guard Commands.isSendable(text, to: now ? nil : agent(chat)), Commands.isChat(chat) else { return nil }
         guard !isSending(to: chat), !letters.contains(where: { $0.id == id }) else { return nil }
-        letters.append(Outgoing(id: id, chat: chat, text: text, seenBefore: seenBefore))
+        letters.append(Outgoing(id: id, chat: chat, text: text, now: now, seenBefore: seenBefore))
         changed()
         return Task { await self.deliver(id) }
     }
@@ -56,8 +94,9 @@ final class Outbox {
         changed()
     }
 
-    func reconcile(chat: ChatRef, mine: [String], now: Date = Date()) {
+    func reconcile(chat: ChatRef, mine: [String], working: Bool = false, now: Date = Date()) {
         let before = letters.count
+        if working { for at in letters.indices where letters[at].chat == chat && letters[at].delivery == .sent(queued: true) { letters[at].settledAt = now } }
         var used: [String: Int] = [:]
         letters.removeAll { letter in
             guard letter.chat == chat, letter.delivery != .sending else { return false }
@@ -82,33 +121,7 @@ final class Outbox {
 
     private func deliver(_ id: UUID) async {
         guard let letter = letters.first(where: { $0.id == id }) else { return }
-        var queued = false
-        if letter.requestID == nil {
-            guard let look = try? Commands.read(chat: letter.chat) else { return settle(id, .failed("refused")) }
-            switch await runner.run(look) {
-            case .failure(let failure):
-                return settle(id, .failed(failure.code))
-            case .success(let result):
-                let talk = Records.talk(result, mailLabel: "")
-                if talk.ask != nil { return settle(id, .failed("asking")) }
-                queued = talk.working
-            }
-        }
-        guard let command = try? Commands.send(chat: letter.chat, text: letter.text, retry: letter.requestID) else {
-            return settle(id, .failed("refused"))
-        }
-        switch await runner.run(command) {
-        case .success(let result) where result["status"] as? String == "accepted":
-            settle(id, .sent(queued: queued))
-        case .success:
-            settle(id, .unsure(canRetry: letter.requestID != nil), requestID: letter.requestID)
-        case .failure(let failure):
-            let request = failure.requestID ?? letter.requestID
-            if request != nil || failure.mayHaveRun {
-                settle(id, .unsure(canRetry: request != nil), requestID: request)
-            } else {
-                settle(id, .failed(failure.code))
-            }
-        }
+        let out = await wire.deliver(letter.text, to: letter.chat, retry: letter.requestID, now: letter.now, agent: { self.agent(letter.chat) })
+        settle(id, out.delivery, requestID: out.requestID)
     }
 }
